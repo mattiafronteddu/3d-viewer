@@ -20,7 +20,7 @@ export function extOf(name) {
 
 export async function readFile(file, onProgress = () => {}) {
   const ext = extOf(file.name);
-  onProgress('Lettura file…');
+  onProgress('Reading file…');
   const buffer = await file.arrayBuffer();
   switch (ext) {
     case 'step': case 'stp': return readSTEP(buffer, onProgress);
@@ -38,10 +38,10 @@ export async function readFile(file, onProgress = () => {}) {
       if (buffer.byteLength >= 84 && 84 + new DataView(buffer).getUint32(80, true) * 50 === buffer.byteLength) return readSTL(buffer);
       const native = NATIVE_CAD[ext] || (head.startsWith('SPLMSSTR') ? 'Siemens NX' : null);
       if (native) {
-        throw new Error(`.${ext} è il formato nativo di ${native}, proprietario e non leggibile qui. ` +
-          'Esportalo come STEP (AP242 o AP214) dal CAD e apri quello.');
+        throw new Error(`.${ext} is the native format of ${native}: it is proprietary and cannot be read here. ` +
+          'Export it as STEP (AP242 or AP214) from the CAD system and open that file.');
       }
-      throw new Error('Formato non riconosciuto: .' + ext);
+      throw new Error('Unrecognised format: .' + ext);
     }
   }
 }
@@ -59,34 +59,34 @@ function runWorker(w, msg, transfer, onProgress) {
       if (d.type === 'progress') onProgress(d.msg);
       else { w.terminate(); if (d.type === 'error') reject(new Error(d.message)); else resolve(d); }
     };
-    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Errore nel worker')); };
+    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Worker error')); };
     w.postMessage(msg, transfer);
   });
 }
 
 async function readSTEP(buffer, onProgress) {
-  onProgress('Analisi STEP…');
+  onProgress('Analysing STEP…');
   const r = await runWorker(worker('./step-worker.js', 'module'), { buffer }, [buffer], onProgress);
   if (r.type === 'done' && r.info.mixed) {
     // mixed assembly: tessellated parts from JS + B-rep parts from OpenCascade
-    onProgress(`Parti B-rep (${r.info.brepProducts.length}) con OpenCascade…`);
+    onProgress(`B-rep parts (${r.info.brepProducts.length}) with OpenCascade…`);
     try {
       const occ = await runOcct(r.buffer, 'step', onProgress);
       return {
         parts: [...r.parts, ...occ.parts],
-        format: 'STEP (assieme misto: tessellato + B-rep)',
+        format: 'STEP (mixed assembly: tessellated + B-rep)',
         info: { ...r.info, reader: 'JS + OpenCascade', triangles: r.info.triangles + occ.info.triangles },
       };
     } catch (err) {
       return {
         parts: r.parts,
-        format: 'STEP (tessellato AP242, parziale)',
+        format: 'STEP (tessellated AP242, partial)',
         info: r.info,
-        warning: `Mancano le parti B-rep (${r.info.brepProducts.slice(0, 3).join(', ')}${r.info.brepProducts.length > 3 ? '…' : ''}): ${err.message}`,
+        warning: `B-rep parts are missing (${r.info.brepProducts.slice(0, 3).join(', ')}${r.info.brepProducts.length > 3 ? '…' : ''}): ${err.message}`,
       };
     }
   }
-  if (r.type === 'done') return { parts: r.parts, info: r.info, format: 'STEP (tessellato AP242)' };
+  if (r.type === 'done') return { parts: r.parts, info: r.info, format: 'STEP (tessellated AP242)' };
   // B-rep: the buffer came back
   return withFormat('STEP (B-rep)', await runOcct(r.buffer, 'step', onProgress));
 }
@@ -127,7 +127,7 @@ function readSTL(buffer) {
   const geom = new STLLoader().parse(buffer);
   const part = geometryToPart(geom, 'mesh');
   const binary = !/^\s*solid[\s\S]{0,200}facet/.test(new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(300, buffer.byteLength))));
-  return { parts: [part], format: binary ? 'STL binario' : 'STL ASCII', info: info(part, t0, 'three.js STLLoader') };
+  return { parts: [part], format: binary ? 'Binary STL' : 'STL ASCII', info: info(part, t0, 'three.js STLLoader') };
 }
 
 function readPLY(buffer) {
@@ -150,7 +150,7 @@ function readOBJ(buffer) {
     // without the .mtl file the material colours are just defaults: only vertex colours are kept
     parts.push(geometryToPart(g, o.name || 'mesh'));
   });
-  if (!parts.length) throw new Error('Nessuna mesh trovata nel file OBJ');
+  if (!parts.length) throw new Error('No mesh found in the OBJ file');
   let triangles = 0;
   for (const p of parts) triangles += (p.indices ? p.indices.length : p.positions.length / 3) / 3;
   return { parts, format: 'OBJ', info: { reader: 'three.js OBJLoader', triangles, ms: Date.now() - t0 } };

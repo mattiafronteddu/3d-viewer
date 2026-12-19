@@ -1,4 +1,4 @@
-// three.js viewer: orbit/pinch, standard views, edges, wireframe, grid, Z/Y up, PNG screenshot.
+// three.js viewer: orbit/pinch, standard views, edges, wireframe, Z/Y up, PNG screenshot.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
@@ -39,18 +39,19 @@ export class Viewer {
     this.upAxis = 'Z';
     this.root.rotation.x = -Math.PI / 2;
 
-    this.grid = null;
-    this.showGrid = true;
     this.showEdges = false;
     this.wireframe = false;
     this.meshes = [];
     this.view = 'iso';
+    this.onViewChange = null; // callback(viewName | null)
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = true;
     this.controls.addEventListener('change', () => { this.dirty = true; });
+    // the user is orbiting/panning by hand: no standard view is active any more
+    this.controls.addEventListener('start', () => { if (this.onViewChange) this.onViewChange(null); });
 
     this.dirty = true;
     new ResizeObserver(() => this.resize()).observe(container);
@@ -120,7 +121,7 @@ export class Viewer {
         wireframe: this.wireframe,
       });
       const mesh = new THREE.Mesh(g, mat);
-      mesh.name = p.name || 'parte ' + (i + 1);
+      mesh.name = p.name || 'part ' + (i + 1);
       mesh.userData.partIndex = i;
       this.root.add(mesh);
       this.meshes.push(mesh);
@@ -129,7 +130,6 @@ export class Viewer {
     this.triangles = triangles;
     this.showEdges = triangles <= EDGE_AUTO_LIMIT;
     this.applyEdges();
-    this.updateGrid();
     this.setView('iso');
   }
 
@@ -156,26 +156,7 @@ export class Viewer {
   setUpAxis(axis) {
     this.upAxis = axis;
     this.root.rotation.x = axis === 'Z' ? -Math.PI / 2 : 0;
-    this.updateGrid();
     this.setView(this.view);
-  }
-
-  setGrid(on) { this.showGrid = on; this.updateGrid(); }
-
-  updateGrid() {
-    if (this.grid) { this.scene.remove(this.grid); this.grid.geometry.dispose(); this.grid.material.dispose(); this.grid = null; }
-    if (!this.showGrid || !this.meshes.length) { this.dirty = true; return; }
-    const b = this.box();
-    if (b.isEmpty()) return;
-    const size = b.getSize(new THREE.Vector3());
-    const span = Math.max(size.x, size.z) * 1.6 || 1;
-    const step = Math.pow(10, Math.floor(Math.log10(span / 4)));
-    const n = Math.max(2, Math.ceil(span / step));
-    this.grid = new THREE.GridHelper(n * step, n, 0x3a4250, 0x262c36);
-    const c = b.getCenter(new THREE.Vector3());
-    this.grid.position.set(c.x, b.min.y - size.y * 0.002, c.z);
-    this.scene.add(this.grid);
-    this.dirty = true;
   }
 
   setWireframe(on) {
@@ -205,6 +186,7 @@ export class Viewer {
     if (name && VIEWS[name]) this.view = name;
     const d = new THREE.Vector3(...VIEWS[this.view]).normalize();
     this.fitAlong(d);
+    if (this.onViewChange) this.onViewChange(this.view);
   }
 
   fit() {

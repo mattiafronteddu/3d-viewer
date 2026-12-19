@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './serve.mjs';
-import { makeBox, makeGridSurface, makeTessellatedStep, makeSphere } from './fixtures.mjs';
+import { makeBox, makeGridSurface, makeTessellatedStep } from './fixtures.mjs';
 import { writeSTLBinary, writeOBJ, writePLY, writeSTEP } from '../app/js/writers.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,7 +42,6 @@ function makeFiles() {
     'e2e-brep.step': writeSTEP(parts, { name: 'e2e' }).join(''),
     'e2e-tess.stp': makeTessellatedStep(),
     'e2e-misto.stp': makeTessellatedStep({ withBrep: true }),
-    'e2e-sfera.stl': writeSTLBinary([makeSphere('Sfera', 50, 300)]), // exported with "Riduci triangoli" 10%
   };
   return Object.entries(files).map(([n, d]) => {
     const p = join(out, n);
@@ -94,6 +93,23 @@ try {
     await new Promise((res) => setTimeout(res, 300));
     await page.screenshot({ path: join(out, 'e2e-' + name.replace(/\W+/g, '_') + '.png') });
 
+    // view bar: a tap on "Top" must move the camera above the model and highlight the button
+    if (f === files[0]) {
+      const before = await page.evaluate(() => window.__app.viewer.camera.position.toArray());
+      await page.click('#viewbar [data-view="top"]');
+      const v = await page.evaluate(() => ({
+        pos: window.__app.viewer.camera.position.toArray(),
+        target: window.__app.viewer.controls.target.toArray(),
+        on: [...document.querySelectorAll('#viewbar .on')].map((b) => b.dataset.view),
+      }));
+      const fromAbove = v.pos[1] - v.target[1] > 0.99 * Math.hypot(v.pos[0] - v.target[0], v.pos[1] - v.target[1], v.pos[2] - v.target[2]);
+      const ok = fromAbove && v.on.join() === 'top' && v.pos.join() !== before.join();
+      if (!ok) failed++;
+      console.log(`${ok ? 'ok  ' : 'FAIL'} barra viste: Top → camera dall'alto ${fromAbove}, evidenziato ${v.on}`);
+      await page.screenshot({ path: join(out, 'e2e-03-top.png') });
+      await page.click('#viewbar [data-view="iso"]');
+    }
+
     // open the Info sheet once, for a screenshot of the panel
     if (f === files[0]) {
       await page.click('[data-tab="info"]');
@@ -108,7 +124,6 @@ try {
       await page.click('[data-tab="convert"]');
       await new Promise((res) => setTimeout(res, 400)); // sheet slide-in animation
       await page.click('input[name="fmt"][value="step"]');
-      await page.select('#simplify', name.includes('sfera') ? '0.1' : '1');
       await page.click('#btnExport');
       await page.waitForFunction(() => document.body.dataset.saveReady === '1' || document.querySelector('.toast'), { timeout: 600000 });
       const save = await page.evaluate(() => ({ ready: !!document.body.dataset.saveReady, size: document.getElementById('saveSize').textContent, toast: document.querySelector('.toast')?.textContent }));

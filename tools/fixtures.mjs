@@ -33,26 +33,6 @@ export function makeGridSurface(name, n, size, z = 0, color = null) {
   return { name, positions: new Float32Array(P), indices: new Uint32Array(I), color };
 }
 
-// Closed UV sphere as unindexed triangles (like an STL): seg x seg/2 quads.
-export function makeSphere(name, r, seg, color = null) {
-  const pt = (i, j) => {
-    // exact poles and seam, otherwise sin(π) / cos(2π) rounding leaves the mesh open
-    if (j === 0) return [0, 0, r];
-    if (j === seg / 2) return [0, 0, -r];
-    const th = ((i % seg) / seg) * 2 * Math.PI, ph = (j / (seg / 2)) * Math.PI;
-    return [r * Math.sin(ph) * Math.cos(th), r * Math.sin(ph) * Math.sin(th), r * Math.cos(ph)];
-  };
-  const P = [];
-  for (let j = 0; j < seg / 2; j++) {
-    for (let i = 0; i < seg; i++) {
-      const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
-      if (j > 0) P.push(...a, ...d, ...b); // skip degenerate triangles at the poles
-      if (j < seg / 2 - 1) P.push(...b, ...d, ...c);
-    }
-  }
-  return { name, positions: new Float32Array(P), indices: null, color };
-}
-
 // AP242 tessellated assembly:
 //  ASSY
 //   ├─ BLOCK (identity)            TESSELLATED_SOLID, 12 triangles, red; one face blue (2 tris)

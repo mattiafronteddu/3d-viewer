@@ -37,15 +37,14 @@ Senza argomenti `e2e.mjs` genera da sé i file di prova (STL, OBJ, PLY, STEP B-r
 | STL, OBJ, PLY | loader di three.js | STL bin/ASCII, OBJ, PLY bin (con colori) |
 
 ## File
-- `app/index.html`, `app/style.css`: interfaccia mobile (barra in basso con Info / Vista / Adatta / Converti e pannelli a scorrimento). Importmap per `three` e `three/addons/`
+- `app/index.html`, `app/style.css`: interfaccia mobile **in inglese** (barra in basso Info / Display / Fit / Convert con pannelli a scorrimento; sopra, sempre visibile, la barra delle viste Iso / Front / Back / Left / Right / Top / Bottom, con la vista attiva evidenziata finché non si ruota a mano). Importmap per `three` e `three/addons/`
 - `app/js/main.js`: logica UI. Il salvataggio passa da un secondo tasto "Salva / Condividi", perché iOS vuole un tap fresco per `navigator.share`. `body[data-state]` (empty/loading/loaded) e `window.__app` servono a `e2e.mjs`
-- `app/js/viewer.js`: three.js (orbit/pinch, viste standard, bordi, wireframe, griglia, asse Z/Y, screenshot PNG). Il fit usa un campione dei vertici reali (non gli spigoli del box)
+- `app/js/viewer.js`: three.js (orbit/pinch, viste standard, bordi, wireframe, asse Z/Y, screenshot PNG; niente griglia). Il fit usa un campione dei vertici reali (non gli spigoli del box)
 - `app/js/readers.js`: sceglie il lettore. Per gli STEP, `step-worker.js` controlla prima se il file è tessellato (lo legge in JS) o B-rep (rimanda il buffer, che va a `occt-worker.js`)
 - `app/js/step-tess.js`: parser STEP per TRIANGULATED_FACE / COMPLEX_TRIANGULATED_FACE / *_SURFACE_SET, con colori, nomi prodotto, trasformazioni d'assieme (NAUO + ITEM_DEFINED_TRANSFORMATION) e MAPPED_ITEM. Indicizza il file una volta sola (offset per id) e analizza le entità solo quando servono
 - `app/js/writers.js`: writer puri, senza three.js; usati in Node per i test e nell'app dentro `export-worker.js`
-- `app/js/simplify.js`: semplificazione mesh a quadriche (Garland-Heckbert, variante a soglia iterativa) con link condition, così le mesh chiuse restano solidi; i bordi aperti non si muovono; colori per vertice mantenuti. Usata dall'opzione "Riduci triangoli" del pannello Converti (vale solo per il file esportato). ~5 s per 1M→500k triangoli su PC
 - **Assiemi misti**: `step-tess.js` segna i prodotti con B-rep (MANIFOLD_SOLID_BREP ecc.). Se alcuni prodotti sono solo B-rep, `info.mixed = true`: il JS tiene solo i prodotti senza B-rep, `readers.js` passa il file anche a OpenCascade e unisce le parti (occt-import-js non legge la tessellazione, quindi niente doppioni). Se OpenCascade fallisce, restano le parti tessellate con un avviso
-- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.2.0`); se aggiungi file, aggiungili alla lista FILES. Il SW si registra solo in HTTPS (non su localhost né in HTTP sulla LAN)
+- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.3.0`); se aggiungi file, aggiungili alla lista FILES. Il SW si registra solo in HTTPS (non su localhost né in HTTP sulla LAN)
 - `tools/`: vendor, icons, serve, fixtures (modelli sintetici), test-writers, test-tess, e2e
 
 ## Convenzioni
@@ -69,12 +68,13 @@ Sul PC nuovo (codice ricostruito):
   - `nist_ftc_08_asme1_ap242-e1-tg.stp` è **tessellato reale** (273 COMPLEX_TRIANGULATED_FACE, colori per faccia): `step-tess.js` lo legge in 83 ms, 3368 triangoli, colore giusto, stesso ingombro (311,6 × 222,6 × 48,3) della versione B-rep `-e2.stp` letta da OpenCascade. OpenCascade WASM sul file tessellato dà 0 triangoli.
   - Bug trovato e corretto: i file B-rep con **PMI tessellate** (testi e simboli delle quote: TESSELLATED_ANNOTATION_OCCURRENCE / DRAUGHTING_MODEL) venivano presi per tessellati e si vedevano solo le annotazioni. Ora i triangoli delle annotazioni sono esclusi e, se non resta geometria tessellata, il file va a OpenCascade. Coperto da `test-tess.mjs`.
   - Gli altri 16 vanno a OpenCascade e si aprono/esportano; `nist_stc_07_asme1_ap242-e3.stp` fa andare in errore OpenCascade WASM con qualsiasi parametro (limite della libreria): l'app ora mostra un messaggio chiaro invece di `[object WebAssembly.Exception]`.
-- Semplificazione: sfera chiusa 39.600 → 3.960 triangoli, resta solido, errore 0,05 mm su raggio 50; STEP 2,9 MB invece di ~31 MB, riletto da OpenCascade. Superficie aperta: bordo invariato
 - Assieme misto sintetico (3 componenti tessellati + 1 solo B-rep a x=200): JS 35 triangoli + OpenCascade 12 triangoli nella posizione giusta, senza doppioni; anche in `e2e.mjs`
 
 ## Da fare
 1. Pubblicazione in HTTPS su GitHub Pages, necessaria per offline e installazione completa su iPhone. Il repository git è pronto (branch `main`, `.gitignore`, workflow `.github/workflows/pages.yml` che fa build + test e pubblica `app/`). Manca: creare il repository su GitHub con l'account dell'utente, `git remote add origin …`, `git push -u origin main`, poi Settings → Pages → Source: GitHub Actions.
-2. Test su un iPhone vero: memoria con file grandi, file picker (l'input non ha `accept`, perché iOS altrimenti disattiva .step), share sheet, tempi della semplificazione.
+2. Test su un iPhone vero: memoria con file grandi, file picker (l'input non ha `accept`, perché iOS altrimenti disattiva .step), share sheet.
 3. Validare su un **assieme** tessellato reale (NAUO + trasformazioni), idealmente un export AP242 tessellato da NX: finora assiemi provati solo su file sintetici.
 
-Fatti il 19/12: `confirm()` sopra i 300 MB stimati nell'export STEP (con `fmtBytes`); fit più stretto in verticale; esclusione PMI tessellate; semplificazione mesh ("Riduci triangoli"); assiemi misti tessellato + B-rep.
+Fatti il 19/12: `confirm()` sopra i 300 MB stimati nell'export STEP (con `fmtBytes`); fit più stretto in verticale; esclusione PMI tessellate; assiemi misti tessellato + B-rep.
+
+Decisioni dell'utente il 20/12: **niente griglia**; viste scelte direttamente da una barra sempre visibile (non più dentro il pannello Vista, ora "Display"); **niente riduzione dei triangoli** (implementata e poi rimossa: non la vuole); **app tutta in inglese** (HANDOFF, test e commenti degli strumenti restano in italiano).

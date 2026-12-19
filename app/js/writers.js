@@ -422,10 +422,10 @@ export function writeSTEP(parts, opts = {}) {
 
 export const FORMATS = {
   step: { label: 'STEP (AP214)', ext: 'step', mime: 'application/octet-stream' },
-  stl: { label: 'STL binario', ext: 'stl', mime: 'application/octet-stream' },
-  stla: { label: 'STL ASCII', ext: 'stl', mime: 'application/octet-stream' },
+  stl: { label: 'STL (binary)', ext: 'stl', mime: 'application/octet-stream' },
+  stla: { label: 'STL (ASCII)', ext: 'stl', mime: 'application/octet-stream' },
   obj: { label: 'OBJ', ext: 'obj', mime: 'application/octet-stream' },
-  ply: { label: 'PLY binario', ext: 'ply', mime: 'application/octet-stream' },
+  ply: { label: 'PLY (binary)', ext: 'ply', mime: 'application/octet-stream' },
 };
 
 export function writeFormat(format, parts, name) {
@@ -435,6 +435,6 @@ export function writeFormat(format, parts, name) {
     case 'stla': return writeSTLAscii(parts, name);
     case 'obj': return writeOBJ(parts);
     case 'ply': return writePLY(parts);
-    default: throw new Error('Formato non supportato: ' + format);
+    default: throw new Error('Unsupported format: ' + format);
   }
 }

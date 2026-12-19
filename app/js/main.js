@@ -1,4 +1,4 @@
-// UI logic. Saving goes through a second "Salva / Condividi" tap, because iOS only allows
+// UI logic. Saving goes through a second "Save / Share" tap, because iOS only allows
 // navigator.share() inside a fresh user gesture (not after an async conversion).
 import { Viewer } from './viewer.js';
 import { readFile, extOf } from './readers.js';
@@ -35,13 +35,13 @@ window.addEventListener('drop', (e) => {
 async function openFile(file) {
   closeSheet();
   hideSave();
-  setBusy('Lettura file…');
+  setBusy('Reading file…');
   document.body.dataset.state = 'loading';
   const t0 = performance.now();
   try {
     const res = await readFile(file, (msg) => setBusy(msg));
-    if (!res.parts.length || !countTriangles(res.parts)) throw new Error('Il file non contiene triangoli visualizzabili');
-    setBusy('Preparazione vista…');
+    if (!res.parts.length || !countTriangles(res.parts)) throw new Error('The file contains no triangles to display');
+    setBusy('Preparing view…');
     await nextFrame();
     state.parts = res.parts;
     state.file = file;
@@ -53,14 +53,14 @@ async function openFile(file) {
     $$('#bottombar button').forEach((b) => { b.disabled = false; });
     document.body.dataset.state = 'loaded';
     document.querySelectorAll('.toast').forEach((t) => t.remove()); // stale error from a previous file
-    if (res.warning) toast('Attenzione: ' + res.warning);
+    if (res.warning) toast('Warning: ' + res.warning);
     fillInfo();
     fillFormats();
   } catch (err) {
     console.error(err);
     document.body.dataset.state = state.parts.length ? 'loaded' : 'empty';
     document.body.dataset.error = String(err.message || err);
-    toast('Errore: ' + (err.message || err));
+    toast('Error: ' + (err.message || err));
   } finally {
     setBusy(null);
   }
@@ -104,9 +104,18 @@ $('#btnFit').addEventListener('click', () => viewer.fit());
 // tapping the model closes the sheet
 $('#viewport').addEventListener('pointerdown', () => { if (!sheet.hidden) closeSheet(); });
 
+// ---------------------------------------------------------------- view bar (always visible)
+
+const markView = (name) => $$('#viewbar [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
+$$('#viewbar [data-view]').forEach((b) => b.addEventListener('click', () => {
+  viewer.setView(b.dataset.view);
+  markView(b.dataset.view);
+}));
+viewer.onViewChange = markView; // null when the user orbits away from a standard view
+
 // ---------------------------------------------------------------- info
 
-const nf = new Intl.NumberFormat('it-CH');
+const nf = new Intl.NumberFormat('en-US');
 const fmtLen = (v) => (v >= 100 ? v.toFixed(1) : v >= 1 ? v.toFixed(2) : v.toPrecision(3));
 
 function fillInfo() {
@@ -114,16 +123,16 @@ function fillInfo() {
   const dims = viewer.dimensions();
   const rows = [
     ['File', state.file.name],
-    ['Dimensione', fmtBytes(state.file.size)],
-    ['Formato', state.format],
-    ['Lettore', i.reader || '–'],
-    ['Triangoli', nf.format(countTriangles(state.parts))],
-    ['Parti', nf.format(state.parts.length)],
+    ['Size', fmtBytes(state.file.size)],
+    ['Format', state.format],
+    ['Reader', i.reader || '–'],
+    ['Triangles', nf.format(countTriangles(state.parts))],
+    ['Parts', nf.format(state.parts.length)],
   ];
-  if (i.products) rows.push(['Prodotti STEP', nf.format(i.products)]);
-  if (i.instances) rows.push(['Istanze', nf.format(i.instances)]);
-  if (dims) rows.push(['Ingombro', `${fmtLen(dims.x)} × ${fmtLen(dims.y)} × ${fmtLen(dims.z)}`]);
-  rows.push(['Tempo di apertura', (state.info.totalMs / 1000).toFixed(1) + ' s']);
+  if (i.products) rows.push(['STEP products', nf.format(i.products)]);
+  if (i.instances) rows.push(['Instances', nf.format(i.instances)]);
+  if (dims) rows.push(['Bounding box', `${fmtLen(dims.x)} × ${fmtLen(dims.y)} × ${fmtLen(dims.z)}`]);
+  rows.push(['Load time', (state.info.totalMs / 1000).toFixed(1) + ' s']);
   const dl = $('#infoList');
   dl.innerHTML = '';
   for (const [k, v] of rows) {
@@ -140,9 +149,9 @@ function fillInfo() {
     const sw = document.createElement('span'); sw.className = 'sw';
     const c = p.color || [0.72, 0.74, 0.78];
     sw.style.background = `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`;
-    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = p.name || 'parte ' + (idx + 1);
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = p.name || 'part ' + (idx + 1);
     const tc = document.createElement('span'); tc.className = 'tc';
-    tc.textContent = nf.format((p.indices ? p.indices.length : p.positions.length / 3) / 3) + ' tr.';
+    tc.textContent = nf.format((p.indices ? p.indices.length : p.positions.length / 3) / 3) + ' tri.';
     li.append(sw, nm, tc);
     li.addEventListener('click', () => {
       const off = li.classList.toggle('off');
@@ -153,21 +162,19 @@ function fillInfo() {
   if (state.parts.length > max) {
     const li = document.createElement('li');
     li.className = 'muted';
-    li.textContent = `… altre ${nf.format(state.parts.length - max)} parti`;
+    li.textContent = `… ${nf.format(state.parts.length - max)} more parts`;
     list.appendChild(li);
   }
 }
 
-// ---------------------------------------------------------------- view panel
+// ---------------------------------------------------------------- display panel
 
-$$('[data-view]').forEach((b) => b.addEventListener('click', () => viewer.setView(b.dataset.view)));
 $('#optEdges').addEventListener('change', async (e) => {
-  if (e.target.checked && viewer.triangles > 400000) { setBusy('Calcolo bordi…'); await nextFrame(); }
+  if (e.target.checked && viewer.triangles > 400000) { setBusy('Computing edges…'); await nextFrame(); }
   viewer.setEdges(e.target.checked);
   setBusy(null);
 });
 $('#optWire').addEventListener('change', (e) => viewer.setWireframe(e.target.checked));
-$('#optGrid').addEventListener('change', (e) => viewer.setGrid(e.target.checked));
 $$('[data-up]').forEach((b) => b.addEventListener('click', () => {
   $$('[data-up]').forEach((x) => x.classList.toggle('on', x === b));
   viewer.setUpAxis(b.dataset.up);
@@ -180,17 +187,14 @@ $('#btnShot').addEventListener('click', async () => {
 // ---------------------------------------------------------------- convert panel
 
 function baseName() {
-  const n = state.file ? state.file.name : 'modello';
-  return n.replace(/\.[^.]+$/, '') || 'modello';
+  const n = state.file ? state.file.name : 'model';
+  return n.replace(/\.[^.]+$/, '') || 'model';
 }
-
-const ratio = () => Number($('#simplify').value) || 1;
-$('#simplify').addEventListener('change', () => fillFormats());
 
 function fillFormats() {
   const box = $('#fmtList');
   box.innerHTML = '';
-  const stepBytes = estimateSTEPBytes(state.parts) * ratio();
+  const stepBytes = estimateSTEPBytes(state.parts);
   for (const [key, f] of Object.entries(FORMATS)) {
     const lab = document.createElement('label');
     const r = document.createElement('input');
@@ -210,66 +214,59 @@ function fillFormats() {
 
 function updateNote() {
   const notes = {
-    step: 'Ogni triangolo diventa una faccia piana (B-rep sfaccettato). Mesh chiusa = solido, aperta = superficie. Colori mantenuti.',
-    stl: 'Il formato più compatibile. Senza colori.',
-    stla: 'STL testuale: circa 5 volte più grande del binario.',
-    obj: 'Una "o" per parte; colori come colori per vertice.',
-    ply: 'Binario, con colori per vertice.',
+    step: 'Each triangle becomes a planar face (faceted B-rep). Closed mesh = solid, open mesh = surface. Colours are kept.',
+    stl: 'The most widely supported format. No colours.',
+    stla: 'Text STL: about 5 times larger than binary.',
+    obj: 'One "o" object per part; colours as vertex colours.',
+    ply: 'Binary, with vertex colours.',
   };
   const src = extOf(state.file && state.file.name);
   let note = notes[state.exportFmt] || '';
-  if (state.exportFmt === 'step' && (src === 'step' || src === 'stp')) note += ' Nota: il file di partenza è già uno STEP.';
-  const tris = countTriangles(state.parts);
-  if (ratio() < 1) {
-    note += ` Riduzione: circa ${nf.format(Math.round(tris * ratio()))} triangoli invece di ${nf.format(tris)}; ` +
-      'vale solo per il file esportato, la vista non cambia.';
-  } else if (state.exportFmt === 'step' && estimateSTEPBytes(state.parts) > STEP_WARN_BYTES) {
-    note += ' File molto grande: conviene ridurre i triangoli.';
+  if (state.exportFmt === 'step' && (src === 'step' || src === 'stp')) note += ' Note: the source file is already a STEP file.';
+  if (state.exportFmt === 'step' && estimateSTEPBytes(state.parts) > STEP_WARN_BYTES) {
+    note += ' This mesh is very dense: the STEP file will be very large.';
   }
   $('#convNote').textContent = note;
 }
 
 $('#btnExport').addEventListener('click', async () => {
   const parts = state.parts;
-  if (!parts.length) { toast('Apri prima un file'); return; }
+  if (!parts.length) { toast('Open a file first'); return; }
   const fmt = state.exportFmt;
-  const r = ratio();
   if (fmt === 'step') {
-    const est = estimateSTEPBytes(parts) * r;
+    const est = estimateSTEPBytes(parts);
     if (est > STEP_WARN_BYTES && !confirm(
-      `Il file STEP sarà di circa ${fmtBytes(est)} (${nf.format(Math.round(countTriangles(parts) * r))} triangoli).\n` +
-      'Su iPhone potrebbe esaurire la memoria. Puoi annullare e scegliere "Riduci triangoli".\nContinuare?')) return;
+      `The STEP file will be about ${fmtBytes(est)} (${nf.format(countTriangles(parts))} triangles).\n` +
+      'An iPhone may run out of memory. Continue?')) return;
   }
   const f = FORMATS[fmt];
   hideSave();
-  setBusy((r < 1 ? 'Semplificazione e conversione in ' : 'Conversione in ') + f.label + '…');
+  setBusy('Converting to ' + f.label + '…');
   try {
     const visible = parts.filter((_, i) => viewer.meshes[i] ? viewer.meshes[i].visible : true);
-    const res = await exportParts(fmt, visible.length ? visible : parts, baseName(), r);
+    const res = await exportParts(fmt, visible.length ? visible : parts, baseName());
     const blob = new Blob(res.chunks, { type: f.mime });
-    const suffix = r < 1 ? '_' + Math.round(r * 100) + 'pc' : '';
-    offerSave(blob, baseName() + suffix + '.' + f.ext, f.mime, res.triangles);
+    offerSave(blob, baseName() + '.' + f.ext, f.mime, res.triangles);
   } catch (err) {
     console.error(err);
-    toast('Conversione non riuscita: ' + (err.message || err));
+    toast('Conversion failed: ' + (err.message || err));
   } finally {
     setBusy(null);
   }
 });
 
-function exportParts(format, parts, name, ratio = 1) {
+function exportParts(format, parts, name) {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' });
     w.onmessage = (e) => {
-      if (e.data.type === 'progress') { setBusy(e.data.msg); return; }
       w.terminate();
       if (e.data.type === 'error') reject(new Error(e.data.message)); else resolve(e.data);
     };
-    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Errore nel worker di esportazione')); };
+    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Export worker error')); };
     const plain = parts.map((p) => ({
       name: p.name, positions: p.positions, indices: p.indices, color: p.color, vertexColors: p.vertexColors || null,
     }));
-    w.postMessage({ format, parts: plain, name, ratio });
+    w.postMessage({ format, parts: plain, name });
   });
 }
 
@@ -278,7 +275,7 @@ function exportParts(format, parts, name, ratio = 1) {
 function offerSave(blob, name, mime, triangles) {
   state.pending = { blob, name, mime };
   $('#saveName').textContent = name;
-  $('#saveSize').textContent = fmtBytes(blob.size) + (triangles ? ' · ' + nf.format(triangles) + ' triangoli' : '');
+  $('#saveSize').textContent = fmtBytes(blob.size) + (triangles ? ' · ' + nf.format(triangles) + ' triangles' : '');
   $('#savebar').hidden = false;
   document.body.dataset.saveReady = '1';
   if (sheet.hidden) openSheet(sheet.dataset.panel || 'convert');
@@ -317,7 +314,7 @@ $('#btnSave').addEventListener('click', async () => {
 
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 if ('serviceWorker' in navigator && window.isSecureContext && !local) {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW non registrato', e));
+  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
 }
 
 window.__app = { state, viewer, openFile }; // for tools/e2e.mjs

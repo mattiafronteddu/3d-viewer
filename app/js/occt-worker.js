@@ -21,9 +21,9 @@ self.onmessage = async (e) => {
   const { buffer, format } = e.data;
   try {
     const t0 = Date.now();
-    self.postMessage({ type: 'progress', msg: 'Avvio OpenCascade…' });
+    self.postMessage({ type: 'progress', msg: 'Starting OpenCascade…' });
     const occt = await getOcct();
-    self.postMessage({ type: 'progress', msg: 'Triangolazione B-rep (OpenCascade)…' });
+    self.postMessage({ type: 'progress', msg: 'Meshing B-rep (OpenCascade)…' });
     const params = {
       linearUnit: 'millimeter',
       linearDeflectionType: 'bounding_box_ratio',
@@ -34,7 +34,7 @@ self.onmessage = async (e) => {
     const res = format === 'iges' ? occt.ReadIgesFile(data, params)
       : format === 'brep' ? occt.ReadBrepFile(data, params)
         : occt.ReadStepFile(data, params);
-    if (!res || !res.success) throw new Error('OpenCascade non è riuscito a leggere il file');
+    if (!res || !res.success) throw new Error('OpenCascade could not read the file');
 
     // mesh index -> node name
     const names = [];
@@ -49,7 +49,7 @@ self.onmessage = async (e) => {
     res.meshes.forEach((m, i) => {
       const pos = new Float32Array(m.attributes.position.array);
       const idx = new Uint32Array(m.index.array);
-      const name = names[i] || m.name || 'parte ' + (i + 1);
+      const name = names[i] || m.name || 'part ' + (i + 1);
       const base = colorOf(m.color);
       const faces = m.brep_faces || [];
       const faceColors = new Set(faces.map((f) => keyOf(colorOf(f.color) || base)));
@@ -80,7 +80,7 @@ self.onmessage = async (e) => {
   } catch (err) {
     const wasm = typeof WebAssembly !== 'undefined' && WebAssembly.Exception && err instanceof WebAssembly.Exception;
     const message = wasm || !(err && err.message)
-      ? 'OpenCascade si è interrotto con un errore interno su questo file. Prova a riesportarlo dal CAD (ad es. in AP214).'
+      ? 'OpenCascade stopped with an internal error on this file. Try exporting it again from the CAD system (e.g. as AP214).'
       : err.message;
     occtPromise = null; // the WASM instance may be in a broken state
     self.postMessage({ type: 'error', message });

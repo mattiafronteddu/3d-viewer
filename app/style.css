@@ -166,8 +166,27 @@ body:not([data-state="empty"]) .empty { display: none; }
 .parts .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .parts .tc { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.grid-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
-.grid-btns button { padding: 10px 4px; font-size: 14px; }
+/* ---- view bar: standard views, always at hand above the bottom bar */
+#viewbar {
+  position: fixed;
+  left: 50%; transform: translateX(-50%);
+  width: min(calc(100% - 20px), 520px);
+  bottom: calc(var(--bar-h) + var(--safe-b) + 10px);
+  display: grid; grid-template-columns: repeat(7, 1fr);
+  padding: 3px; gap: 2px;
+  background: rgba(31, 38, 48, 0.88);
+  border: 1px solid var(--line); border-radius: 12px;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  z-index: 12;
+}
+#viewbar button {
+  min-width: 0;
+  padding: 8px 0; font-size: 12px; letter-spacing: -0.01em;
+  background: none; border: 0; border-radius: 9px; color: var(--muted);
+}
+#viewbar button.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+body:not([data-state="loaded"]) #viewbar { display: none; }
 
 .toggle { display: flex; align-items: center; justify-content: space-between; padding: 10px 2px; border-bottom: 1px solid var(--line); }
 .toggle input { width: 22px; height: 22px; accent-color: var(--accent); order: 2; }
@@ -187,15 +206,6 @@ body:not([data-state="empty"]) .empty { display: none; }
 .fmt-list .lbl { flex: 1; }
 .fmt-list .est { color: var(--muted); font-size: 12px; }
 .fmt-list .est.warn { color: var(--danger); }
-
-.select-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-top: 12px; padding: 10px 2px; border-bottom: 1px solid var(--line);
-}
-.select-row select {
-  font: inherit; color: var(--text); background: var(--bg3);
-  border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
-}
 
 .savebar {
   margin-top: 14px; padding: 12px;

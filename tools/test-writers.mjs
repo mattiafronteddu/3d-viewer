@@ -7,8 +7,7 @@ import { createRequire } from 'node:module';
 import {
   writeSTEP, writeSTLBinary, writeSTLAscii, writeOBJ, writePLY, analyzeMesh, countTriangles, estimateSTEPBytes, fmtBytes,
 } from '../app/js/writers.js';
-import { makeBox, makeGridSurface, makeSphere } from './fixtures.mjs';
-import { simplifyParts } from '../app/js/simplify.js';
+import { makeBox, makeGridSurface } from './fixtures.mjs';
 
 const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -79,43 +78,6 @@ if (res.success) {
   const lin = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
   const redOk = colored.some((m) => Math.abs(m.color[0] - lin(0.8)) < 0.01 || Math.abs(m.color[0] - 0.8) < 0.01);
   check(colored.length >= 2 && redOk, `colori riletti (${colored.length} mesh colorate)`);
-}
-
-console.log('semplificazione mesh');
-{
-  const R = 50;
-  const sphere = makeSphere('Sfera', R, 200, [0.5, 0.5, 0.9]); // 39800 triangoli, non indicizzata
-  const before = countTriangles([sphere]);
-  check(analyzeMesh(sphere).closed, 'sfera di partenza chiusa');
-  const t0 = Date.now();
-  const [s] = simplifyParts([sphere], 0.1);
-  const ms = Date.now() - t0;
-  const after = countTriangles([s]);
-  check(after <= before * 0.1 * 1.05 && after >= before * 0.1 * 0.8, `sfera ${before} -> ${after} triangoli (obiettivo 10%), ${ms} ms`);
-  check(analyzeMesh(s).closed, 'sfera semplificata ancora chiusa (solido)');
-  let maxErr = 0;
-  for (let i = 0; i < s.positions.length; i += 3) maxErr = Math.max(maxErr, Math.abs(Math.hypot(s.positions[i], s.positions[i + 1], s.positions[i + 2]) - R));
-  check(maxErr < R * 0.01, `scostamento massimo dalla sfera ${maxErr.toFixed(3)} mm (raggio ${R})`);
-  check(s.color === sphere.color && s.name === 'Sfera', 'nome e colore mantenuti');
-
-  const g = makeGridSurface('Superficie', 60, 40, 0);
-  const [gs] = simplifyParts([g], 0.25);
-  const bb = (p) => { const m = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < p.positions.length; i += 3) { m[0] = Math.min(m[0], p.positions[i]); m[1] = Math.min(m[1], p.positions[i + 1]); m[2] = Math.max(m[2], p.positions[i]); m[3] = Math.max(m[3], p.positions[i + 1]); } return m.join(','); };
-  check(countTriangles([gs]) < countTriangles([g]) * 0.5 && bb(gs) === bb(g), `superficie aperta ${countTriangles([g])} -> ${countTriangles([gs])}, bordo conservato`);
-  // vertex colours follow the vertices
-  const colored = { ...sphere, vertexColors: new Float32Array(sphere.positions.length).map((_, i) => (i % 3 === 0 ? (sphere.positions[i + 2] > 0 ? 1 : 0) : 0)) };
-  const [cs] = simplifyParts([colored], 0.2);
-  let wrong = 0;
-  for (let v = 0; v < cs.positions.length / 3; v++) {
-    const z = cs.positions[v * 3 + 2];
-    if (Math.abs(z) > R * 0.1 && (cs.vertexColors[v * 3] === 1) !== (z > 0)) wrong++;
-  }
-  check(cs.vertexColors && cs.vertexColors.length === cs.positions.length && wrong === 0, 'colori per vertice mantenuti');
-  // simplified STEP still readable by OpenCascade, as a solid
-  const st = toBuf(writeSTEP([s], { name: 'sfera' })).toString('latin1');
-  const rs = occt.ReadStepFile(new Uint8Array(Buffer.from(st, 'latin1')), null);
-  check(rs.success && /MANIFOLD_SOLID_BREP/.test(st) && rs.meshes.reduce((a, m) => a + m.index.array.length / 3, 0) === after,
-    `STEP della sfera semplificata: ${fmtBytes(st.length)} invece di ~${fmtBytes(estimateSTEPBytes([sphere]))}, riletto da OpenCascade`);
 }
 
 console.log(failed ? `\n${failed} test FALLITI` : '\nTutti i test OK');

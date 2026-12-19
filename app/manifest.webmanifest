@@ -1,8 +1,8 @@
 {
   "name": "3D Viewer",
   "short_name": "3D Viewer",
-  "description": "Anteprima e conversione di file 3D: STEP, IGES, STL, OBJ, PLY",
-  "lang": "it",
+  "description": "Preview and convert 3D files: STEP, IGES, STL, OBJ, PLY",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

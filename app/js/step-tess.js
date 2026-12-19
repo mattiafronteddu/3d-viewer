@@ -61,7 +61,7 @@ class StepFile {
   index() {
     const s = this.s, n = s.length;
     let i = s.indexOf('DATA;');
-    if (i < 0) throw new Error('File STEP non valido (manca DATA;)');
+    if (i < 0) throw new Error('Invalid STEP file (no DATA; section)');
     i += 5;
     while (i < n) {
       const c = s.charCodeAt(i);
@@ -343,7 +343,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 export function parseTessellatedStep(text, onProgress = () => {}) {
   const t0 = Date.now();
-  onProgress('Indicizzazione STEP…');
+  onProgress('Indexing STEP…');
   const f = new StepFile(text);
   const scale = lengthScale(f);
 
@@ -402,7 +402,7 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
   };
 
   // ---- colours
-  onProgress('Lettura colori…');
+  onProgress('Reading colours…');
   const itemColor = new Map(); // item id -> [r,g,b]
   for (const [type, ids] of f.byType) {
     if (!type.endsWith('STYLED_ITEM')) continue;
@@ -582,7 +582,7 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
   };
 
   // ---- product structure
-  onProgress('Struttura prodotto…');
+  onProgress('Reading product structure…');
   const pdName = new Map(); // product_definition id -> name
   for (const id of f.ids('PRODUCT_DEFINITION')) {
     const e = f.get(id);
@@ -593,7 +593,7 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
       const p = f.get(prodRef.id);
       if (p) name = p.args[1] || p.args[0] || '';
     }
-    pdName.set(id, name || e.args[0] || 'parte');
+    pdName.set(id, name || e.args[0] || 'part');
   }
   // product_definition_shape -> definition
   const pdsDef = new Map();
@@ -681,7 +681,7 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
 
   // Mixed assembly: some products have only exact (B-rep) geometry. Those are left to OpenCascade,
   // together with hybrid products (B-rep + tessellation), so nothing is read twice.
-  onProgress('Lettura triangoli…');
+  onProgress('Reading triangles…');
   let anyTess = false;
   const brepOnly = [];
   for (const pd of pdName.keys()) {
@@ -737,7 +737,7 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
   return {
     parts,
     info: {
-      reader: 'STEP tessellato (JS)',
+      reader: 'Tessellated STEP (JS)',
       products: pdName.size,
       instances,
       triangles,
