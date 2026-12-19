@@ -10,7 +10,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
 const viewer = new Viewer($('#viewport'));
-const state = { parts: [], file: null, format: '', info: null, pending: null, exportFmt: 'step' };
+const state = { parts: [], file: null, format: '', info: null, pending: null, exportFmt: 'original' };
 
 // ---------------------------------------------------------------- open
 
@@ -50,7 +50,8 @@ async function openFile(file) {
     viewer.setParts(res.parts);
     $('#optEdges').checked = viewer.showEdges;
     $('#fileTitle').textContent = file.name;
-    $$('#bottombar button').forEach((b) => { b.disabled = false; });
+    state.exportFmt = 'original';
+    $$('.needs-file').forEach((b) => { b.disabled = false; });
     document.body.dataset.state = 'loaded';
     document.querySelectorAll('.toast').forEach((t) => t.remove()); // stale error from a previous file
     if (res.warning) toast('Warning: ' + res.warning);
@@ -92,14 +93,15 @@ function openSheet(panel) {
   if (!sheet.hidden && sheet.dataset.panel === panel) { closeSheet(); return; }
   sheet.dataset.panel = panel;
   sheet.hidden = false;
-  $$('#bottombar [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === panel));
+  $$('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === panel));
   if (panel === 'convert') fillFormats();
 }
 function closeSheet() {
   sheet.hidden = true;
-  $$('#bottombar [data-tab]').forEach((b) => b.classList.remove('on'));
+  $$('[data-tab]').forEach((b) => b.classList.remove('on'));
 }
-$$('#bottombar [data-tab]').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.tab)));
+// bottom bar tabs + the share button at the top right (data-tab="convert")
+$$('[data-tab]').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.tab)));
 $('#btnFit').addEventListener('click', () => viewer.fit());
 // tapping the model closes the sheet
 $('#viewport').addEventListener('pointerdown', () => { if (!sheet.hidden) closeSheet(); });
@@ -191,17 +193,24 @@ function baseName() {
   return n.replace(/\.[^.]+$/, '') || 'model';
 }
 
+// "original" = the opened file as it is; the other keys are conversions (writers.js)
+function exportChoices() {
+  const ext = (extOf(state.file && state.file.name) || 'file').toUpperCase();
+  return [['original', { label: `Original file (${ext})` }], ...Object.entries(FORMATS)];
+}
+
 function fillFormats() {
   const box = $('#fmtList');
   box.innerHTML = '';
   const stepBytes = estimateSTEPBytes(state.parts);
-  for (const [key, f] of Object.entries(FORMATS)) {
+  for (const [key, f] of exportChoices()) {
     const lab = document.createElement('label');
     const r = document.createElement('input');
     r.type = 'radio'; r.name = 'fmt'; r.value = key; r.checked = key === state.exportFmt;
     r.addEventListener('change', () => { state.exportFmt = key; updateNote(); });
     const l = document.createElement('span'); l.className = 'lbl'; l.textContent = f.label;
     const est = document.createElement('span'); est.className = 'est';
+    if (key === 'original' && state.file) est.textContent = fmtBytes(state.file.size);
     if (key === 'step') {
       est.textContent = '~' + fmtBytes(stepBytes);
       if (stepBytes > STEP_WARN_BYTES) est.classList.add('warn');
@@ -214,6 +223,7 @@ function fillFormats() {
 
 function updateNote() {
   const notes = {
+    original: 'Save or share the file as it is, without conversion.',
     step: 'Each triangle becomes a planar face (faceted B-rep). Closed mesh = solid, open mesh = surface. Colours are kept.',
     stl: 'The most widely supported format. No colours.',
     stla: 'Text STL: about 5 times larger than binary.',
@@ -227,12 +237,16 @@ function updateNote() {
     note += ' This mesh is very dense: the STEP file will be very large.';
   }
   $('#convNote').textContent = note;
+  // the original file can be shared right away; a conversion needs a second tap (see top of file)
+  $('#btnExport').textContent = state.exportFmt === 'original' ? 'Save / Share' : 'Convert';
+  if (state.exportFmt === 'original') hideSave();
 }
 
 $('#btnExport').addEventListener('click', async () => {
   const parts = state.parts;
   if (!parts.length) { toast('Open a file first'); return; }
   const fmt = state.exportFmt;
+  if (fmt === 'original') { shareBlob(state.file, state.file.name, state.file.type || 'application/octet-stream'); return; }
   if (fmt === 'step') {
     const est = estimateSTEPBytes(parts);
     if (est > STEP_WARN_BYTES && !confirm(
@@ -288,27 +302,33 @@ function hideSave() {
   delete document.body.dataset.saveReady;
 }
 
-$('#btnSave').addEventListener('click', async () => {
+$('#btnSave').addEventListener('click', () => {
   const p = state.pending;
-  if (!p) return;
-  const file = new File([p.blob], p.name, { type: p.mime });
+  if (p) shareBlob(p.blob, p.name, p.mime);
+});
+
+// iOS share sheet (Save to Files, AirDrop, Mail…) when available, otherwise a plain download.
+// Must be called synchronously from a tap.
+async function shareBlob(blob, name, mime) {
+  const file = blob instanceof File && blob.name === name ? blob : new File([blob], name, { type: mime });
+  window.__lastShare = name; // for tools/e2e.mjs
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: p.name });
+      await navigator.share({ files: [file], title: name });
       return;
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       console.warn('share failed, falling back to download', err);
     }
   }
-  const url = URL.createObjectURL(p.blob);
+  const url = URL.createObjectURL(file);
   const a = document.createElement('a');
-  a.href = url; a.download = p.name;
+  a.href = url; a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-});
+}
 
 // ---------------------------------------------------------------- service worker (HTTPS only)
 

@@ -37,14 +37,14 @@ Senza argomenti `e2e.mjs` genera da sé i file di prova (STL, OBJ, PLY, STEP B-r
 | STL, OBJ, PLY | loader di three.js | STL bin/ASCII, OBJ, PLY bin (con colori) |
 
 ## File
-- `app/index.html`, `app/style.css`: interfaccia mobile **in inglese** (barra in basso Info / Display / Fit / Convert con pannelli a scorrimento; sopra, sempre visibile, la barra delle viste Iso / Front / Back / Left / Right / Top / Bottom, con la vista attiva evidenziata finché non si ruota a mano). Importmap per `three` e `three/addons/`
+- `app/index.html`, `app/style.css`: interfaccia mobile **in inglese** (in alto a destra il pulsante di condivisione apre "Save / Share": prima opzione il file originale, condiviso subito; poi i formati di conversione. Barra in basso Info / Display / Fit con pannelli a scorrimento; sopra, sempre visibile, la barra delle viste Iso / Front / Back / Left / Right / Top / Bottom, con la vista attiva evidenziata finché non si ruota a mano). Importmap per `three` e `three/addons/`
 - `app/js/main.js`: logica UI. Il salvataggio passa da un secondo tasto "Salva / Condividi", perché iOS vuole un tap fresco per `navigator.share`. `body[data-state]` (empty/loading/loaded) e `window.__app` servono a `e2e.mjs`
 - `app/js/viewer.js`: three.js (orbit/pinch, viste standard, bordi, wireframe, asse Z/Y, screenshot PNG; niente griglia). Il fit usa un campione dei vertici reali (non gli spigoli del box)
 - `app/js/readers.js`: sceglie il lettore. Per gli STEP, `step-worker.js` controlla prima se il file è tessellato (lo legge in JS) o B-rep (rimanda il buffer, che va a `occt-worker.js`)
 - `app/js/step-tess.js`: parser STEP per TRIANGULATED_FACE / COMPLEX_TRIANGULATED_FACE / *_SURFACE_SET, con colori, nomi prodotto, trasformazioni d'assieme (NAUO + ITEM_DEFINED_TRANSFORMATION) e MAPPED_ITEM. Indicizza il file una volta sola (offset per id) e analizza le entità solo quando servono
 - `app/js/writers.js`: writer puri, senza three.js; usati in Node per i test e nell'app dentro `export-worker.js`
 - **Assiemi misti**: `step-tess.js` segna i prodotti con B-rep (MANIFOLD_SOLID_BREP ecc.). Se alcuni prodotti sono solo B-rep, `info.mixed = true`: il JS tiene solo i prodotti senza B-rep, `readers.js` passa il file anche a OpenCascade e unisce le parti (occt-import-js non legge la tessellazione, quindi niente doppioni). Se OpenCascade fallisce, restano le parti tessellate con un avviso
-- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.3.0`); se aggiungi file, aggiungili alla lista FILES. Il SW si registra solo in HTTPS (non su localhost né in HTTP sulla LAN)
+- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.4.0`); se aggiungi file, aggiungili alla lista FILES. Il SW si registra solo in HTTPS (non su localhost né in HTTP sulla LAN)
 - `tools/`: vendor, icons, serve, fixtures (modelli sintetici), test-writers, test-tess, e2e
 
 ## Convenzioni

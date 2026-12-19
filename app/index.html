@@ -30,6 +30,9 @@
       <span>Open</span>
     </button>
     <div id="fileTitle" class="file-title">No file</div>
+    <button id="btnShare" class="tb-btn icon-only needs-file" data-tab="convert" aria-label="Save, share or convert" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>
+    </button>
   </header>
 
   <main id="viewport"></main>
@@ -85,10 +88,10 @@
     </div>
 
     <div class="panel" data-panel="convert">
-      <h2>Convert</h2>
+      <h2>Save / Share</h2>
       <div id="fmtList" class="fmt-list"></div>
       <p id="convNote" class="muted small"></p>
-      <button id="btnExport" class="primary wide">Convert</button>
+      <button id="btnExport" class="primary wide">Save / Share</button>
     </div>
 
     <div id="savebar" class="savebar" hidden>
@@ -101,21 +104,17 @@
   </div>
 
   <nav id="bottombar">
-    <button data-tab="info" disabled>
+    <button data-tab="info" class="needs-file" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
       <span>Info</span>
     </button>
-    <button data-tab="display" disabled>
+    <button data-tab="display" class="needs-file" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
       <span>Display</span>
     </button>
-    <button id="btnFit" disabled>
+    <button id="btnFit" class="needs-file" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
       <span>Fit</span>
-    </button>
-    <button data-tab="convert" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>
-      <span>Convert</span>
     </button>
   </nav>
 

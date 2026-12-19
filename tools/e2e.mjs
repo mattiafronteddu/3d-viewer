@@ -65,6 +65,9 @@ try {
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
   });
+  // "Save / Share" falls back to a download on desktop: never write into the user's Downloads folder
+  const cdp = await page.createCDPSession();
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' });
   const logs = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warn') logs.push(m.type() + ': ' + m.text()); });
   page.on('pageerror', (e) => logs.push('pageerror: ' + e.message));
@@ -121,8 +124,20 @@ try {
     // export to STEP through the UI
     if (ok) {
       await page.evaluate(() => { delete document.body.dataset.saveReady; document.querySelectorAll('.toast').forEach((t) => t.remove()); });
-      await page.click('[data-tab="convert"]');
+      await page.click('#btnShare'); // share button, top right
       await new Promise((res) => setTimeout(res, 400)); // sheet slide-in animation
+      // default choice: the original file, shared directly in the same tap
+      const orig = await page.evaluate(() => ({
+        checked: document.querySelector('input[name="fmt"]:checked')?.value,
+        button: document.getElementById('btnExport').textContent,
+      }));
+      await page.evaluate(() => { window.__lastShare = null; });
+      await page.click('#btnExport');
+      const shared = await page.evaluate(() => window.__lastShare);
+      const origOk = orig.checked === 'original' && orig.button === 'Save / Share' && shared === name;
+      if (!origOk) failed++;
+      console.log(`     ${origOk ? 'ok' : 'FAIL'} file originale: ${orig.checked}, "${orig.button}", condiviso ${shared}`);
+      if (f === files[0]) await page.screenshot({ path: join(out, 'e2e-04-share.png') });
       await page.click('input[name="fmt"][value="step"]');
       await page.click('#btnExport');
       await page.waitForFunction(() => document.body.dataset.saveReady === '1' || document.querySelector('.toast'), { timeout: 600000 });
@@ -130,7 +145,7 @@ try {
       if (!save.ready) failed++;
       console.log(`     export STEP: ${save.ready ? save.size : 'FAIL ' + save.toast}`);
       if (f === files[0]) await page.screenshot({ path: join(out, 'e2e-02-convert.png') });
-      await page.click('[data-tab="convert"]');
+      await page.click('#btnShare');
     }
   }
   if (logs.length) console.log('\nConsole:\n  ' + logs.join('\n  '));
