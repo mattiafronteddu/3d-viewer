@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './serve.mjs';
-import { makeBox, makeCylinder, makeTessellatedStep } from './fixtures.mjs';
+import { makeBox, makeTube, makeTessellatedStep } from './fixtures.mjs';
 import { writeSTLBinary } from '../app/js/writers.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,13 +21,13 @@ const chrome = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Applica
 // test models
 const F = {
   cube: join(out, 'f-cube.stl'), // 10 x 20 x 30 box at the origin
-  cyl: join(out, 'f-cyl.stl'), // cylinder r = 12.5 (Ø 25), h = 8, 48 segments
+  tubes: join(out, 'f-tubes.stl'), // two tubes, hole Ø 13.2, h 10, at (0,0) and (40,40)
   assy: join(out, 'f-assy.stp'), // ASSY: BLOCK x2, STRIP (tessellated)
   glb: join(out, 'test.glb'), // from npm test: 4 parts, 164 triangles
   tmf: join(out, 'test.3mf'),
 };
 writeFileSync(F.cube, writeSTLBinary([makeBox('Cube', [0, 0, 0], [10, 20, 30])]));
-writeFileSync(F.cyl, writeSTLBinary([makeCylinder('Cyl', [0, 0], 12.5, 8, 48)]));
+writeFileSync(F.tubes, writeSTLBinary([makeTube('Tube 1', [0, 0], 15, 6.6, 10, 48), makeTube('Tube 2', [40, 40], 15, 6.6, 10, 48)]));
 writeFileSync(F.assy, makeTessellatedStep());
 for (const f of [F.glb, F.tmf]) if (!existsSync(f)) { console.error('Manca ' + f + ': lancia prima npm test'); process.exit(1); }
 
@@ -123,7 +123,7 @@ try {
   await page.click('[data-tool="measure"]'); await sleep(100);
   check(await visible('#measureCard') && (await text('#measureOut')) === 'Tap two points', 'scheda misure aperta');
   await tapModel(0, 0, 30);
-  check((await text('#measureOut')).includes('(1/2)'), 'primo punto');
+  check((await text('#measureOut')) === 'Tap the second point', 'primo punto');
   await tapModel(10, 20, 30);
   let m = await text('#measureOut');
   check(m.startsWith('Distance 22.36 mm') && m.includes('ΔX 10.00') && m.includes('ΔY 20.00') && m.includes('ΔZ 0.000'), m);
@@ -138,14 +138,39 @@ try {
   await page.click('#btnMeasureDone');
   check(!(await visible('#measureCard')) && await page.evaluate(() => window.__app.viewer.measureMode === null), 'Done chiude le misure');
 
-  r = await open(F.cyl);
-  await view('top');
+  // holes: two tubes (hole Ø 13.2, h 10) at (0, 0) and (40, 40); the far inner wall is visible in iso
+  const wall = (cx, cy) => [cx + 6.6 * Math.cos(0.75 * Math.PI), cy + 6.6 * Math.sin(0.75 * Math.PI), 7];
+  r = await open(F.tubes);
+  await view('iso');
   await page.click('[data-tool="measure"]');
-  await page.click('[data-measure="diameter"]');
-  for (const k of [0, 16, 32]) { const a = (k / 48) * 2 * Math.PI; await tapModel(12.5 * Math.cos(a), 12.5 * Math.sin(a), 8); }
+  await page.click('[data-measure="hole"]');
+  await tapModel(...wall(0, 0));
   m = await text('#measureOut');
-  check(m.startsWith('Diameter 25.00 mm'), m);
-  await page.screenshot({ path: join(out, 'f-05-diameter.png') });
+  check(m === 'Hole Ø 13.20 mm · centre X 0.000 Y 0.000 Z 5.000 · axis Z', 'foro dalla parete: ' + m);
+  check(await page.evaluate(() => window.__app.viewer.measures.at(-1).objects.length >= 3), 'asse, cerchio e centro disegnati');
+  await page.screenshot({ path: join(out, 'f-05-hole.png') });
+  // three points on the edge (taps on the flat top ring, next to the inner rim)
+  await page.click('#btnMeasureClear');
+  for (const deg of [90, 135, 180]) {
+    const a = (deg / 180) * Math.PI;
+    await tapModel(7.1 * Math.cos(a), 7.1 * Math.sin(a), 10);
+    if (deg === 90) check((await text('#measureOut')).startsWith('Not a round wall'), 'faccia piana: chiede i punti sul bordo');
+  }
+  m = await text('#measureOut');
+  check(m.startsWith('Hole Ø 13.20 mm') && m.includes('(from 3 edge points)'), 'foro da 3 punti sul bordo: ' + m);
+  // distance between the two hole axes
+  await page.click('#btnMeasureClear');
+  await page.click('[data-measure="axes"]');
+  await tapModel(...wall(0, 0));
+  check((await text('#measureOut')) === 'Tap the second hole', 'primo foro riconosciuto');
+  await tapModel(...wall(40, 40));
+  m = await text('#measureOut');
+  check(m.startsWith('Axis distance 56.57 mm · ΔX 40.00 · ΔY 40.00 · ΔZ 0.000 · Ø 13.20 / Ø 13.20'), 'interasse: ' + m);
+  await page.screenshot({ path: join(out, 'f-05b-axes.png') });
+  // a flat face is not a hole
+  await page.click('#btnMeasureClear');
+  await tapModel(10, 0, 10);
+  check((await text('#measureOut')).startsWith('That is not a hole'), 'faccia piana rifiutata in Axes');
   await page.click('#btnMeasureDone');
 
   // ------------------------------------------------------------------ section
@@ -192,8 +217,8 @@ try {
   r = await open(F.assy);
   for (const fmt of ['glb', '3mf', 'usdz']) {
     await page.evaluate(() => { delete document.body.dataset.saveReady; });
-    await page.click('#btnShare'); await sleep(400);
-    await page.click(`input[name="fmt"][value="${fmt}"]`);
+    await page.click('#btnShare'); await sleep(300);
+    await page.click(`label:has(input[name="fmt"][value="${fmt}"])`);
     await page.click('#btnExport');
     await page.waitForFunction(() => document.body.dataset.saveReady === '1' || document.querySelector('.toast'), { timeout: 60000 });
     const info = await page.evaluate(async () => {
@@ -210,14 +235,15 @@ try {
         const p = window.__app.state.pending;
         window.__reopen = new File([p.blob], p.name);
       });
-      await page.click('#btnShare'); await sleep(400);
+      await page.click('#saveClose'); await sleep(100);
       await page.evaluate(() => window.__app.openFile(window.__reopen));
       await page.waitForFunction(() => document.body.dataset.state === 'loaded' && document.getElementById('busy').hidden);
       r = await page.evaluate(() => ({ tris: window.__app.viewer.triangles, f: window.__app.state.file.name }));
       check(r.tris === 35, `${fmt} riaperto: ${r.f}, ${r.tris} triangoli`);
       r = await open(F.assy);
     } else {
-      await page.click('#btnShare'); await sleep(400);
+      await page.screenshot({ path: join(out, 'f-09-dialog.png') });
+      await page.click('#saveClose'); await sleep(100);
     }
   }
 

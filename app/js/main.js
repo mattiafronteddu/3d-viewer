@@ -46,6 +46,7 @@ if ('launchQueue' in window) {
 
 async function openFile(file) {
   closeSheet();
+  closeDialog();
   setTool(null);
   hideSave();
   setBusy('Reading file…');
@@ -160,7 +161,6 @@ function openSheet(panel) {
   sheet.dataset.panel = panel;
   sheet.hidden = false;
   $$('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === panel));
-  if (panel === 'convert') fillFormats();
   if (panel === 'open') renderRecent();
 }
 function closeSheet() {
@@ -413,7 +413,7 @@ $$('[data-up]').forEach((b) => b.addEventListener('click', () => {
 }));
 $('#btnShot').addEventListener('click', async () => {
   const blob = await viewer.screenshot();
-  offerSave(blob, baseName() + '.png', 'image/png');
+  offerSave(blob, baseName() + '.png', 'image/png', 0, 'png');
 });
 
 // ---------------------------------------------------------------- AR (iOS Quick Look)
@@ -446,6 +446,11 @@ function baseName() {
 }
 
 // "original" = the opened file as it is; "usdz" is built from the view (main thread); the rest = writers.js
+const SHORT = {
+  step: ['STEP', 'CAD exchange'], stl: ['STL', 'binary · 3D printing'], stla: ['STL', 'ASCII text'],
+  obj: ['OBJ', 'mesh + colours'], ply: ['PLY', 'mesh + colours'], glb: ['GLB', 'web · Blender · Office'],
+  '3mf': ['3MF', '3D printing · colours'], usdz: ['USDZ', 'Apple AR'],
+};
 function exportChoices() {
   const ext = (extOf(state.file && state.file.name) || 'file').toUpperCase();
   return [
@@ -455,24 +460,54 @@ function exportChoices() {
   ];
 }
 
+function openDialog() {
+  closeSheet();
+  setTool(null);
+  fillFormats();
+  $('#saveDialog').hidden = false;
+}
+function closeDialog() { $('#saveDialog').hidden = true; }
+$('#btnShare').addEventListener('click', openDialog);
+$('#saveClose').addEventListener('click', closeDialog);
+$('#saveDialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeDialog(); }); // tap outside
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDialog(); });
+
+const FILE_ICON = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+
 function fillFormats() {
   const box = $('#fmtList');
   box.innerHTML = '';
   const stepBytes = estimateSTEPBytes(state.parts);
-  for (const [key, f] of exportChoices()) {
+  const tile = (key, title, sub, est, wide = false) => {
     const lab = document.createElement('label');
+    if (wide) lab.className = 'wide';
     const r = document.createElement('input');
     r.type = 'radio'; r.name = 'fmt'; r.value = key; r.checked = key === state.exportFmt;
     r.addEventListener('change', () => { state.exportFmt = key; updateNote(); });
-    const l = document.createElement('span'); l.className = 'lbl'; l.textContent = f.label;
-    const est = document.createElement('span'); est.className = 'est';
-    if (key === 'original' && state.file) est.textContent = fmtBytes(state.file.size);
-    if (key === 'step') {
-      est.textContent = '~' + fmtBytes(stepBytes);
-      if (stepBytes > STEP_WARN_BYTES) est.classList.add('warn');
+    const l = document.createElement('span'); l.className = 'lbl'; l.textContent = title;
+    const s = document.createElement('span'); s.className = 'sub'; s.textContent = sub;
+    const e = document.createElement('span'); e.className = 'est'; e.textContent = est || '';
+    if (key === 'step' && stepBytes > STEP_WARN_BYTES) e.classList.add('warn');
+    if (wide) {
+      const txt = document.createElement('span'); txt.className = 'txt';
+      txt.append(l, s);
+      lab.insertAdjacentHTML('beforeend', FILE_ICON);
+      lab.append(r, txt, e);
+    } else {
+      lab.append(r, l, s);
+      if (est) lab.append(e);
     }
-    lab.append(r, l, est);
     box.appendChild(lab);
+  };
+  for (const [key, f] of exportChoices()) {
+    if (key === 'original') {
+      tile(key, f.label, state.file ? state.file.name : '', state.file ? fmtBytes(state.file.size) : '', true);
+      const t = document.createElement('div'); t.className = 'group-title'; t.textContent = 'Convert to';
+      box.appendChild(t);
+    } else {
+      const [title, sub] = SHORT[key] || [f.label, ''];
+      tile(key, title, sub, key === 'step' ? '~' + fmtBytes(stepBytes) : '');
+    }
   }
   updateNote();
 }
@@ -500,8 +535,10 @@ function updateNote() {
   }
   $('#convNote').textContent = note;
   // the original file can be shared right away; a conversion needs a second tap (see top of file)
-  $('#btnExport').textContent = state.exportFmt === 'original' ? 'Save / Share' : 'Convert';
-  if (state.exportFmt === 'original') hideSave();
+  const f = exportChoices().find(([k]) => k === state.exportFmt);
+  $('#btnExport').textContent = state.exportFmt === 'original' ? 'Save / Share' : 'Convert to ' + (SHORT[state.exportFmt] || [f[1].label])[0];
+  // a result from another format is no longer what is selected
+  if (state.pending && state.pending.fmt !== state.exportFmt) hideSave();
 }
 
 $('#btnExport').addEventListener('click', async () => {
@@ -520,13 +557,13 @@ $('#btnExport').addEventListener('click', async () => {
   setBusy('Converting to ' + f.label + '…');
   try {
     if (fmt === 'usdz') {
-      offerSave(await viewer.exportUSDZ(), baseName() + '.usdz', f.mime);
+      offerSave(await viewer.exportUSDZ(), baseName() + '.usdz', f.mime, 0, fmt);
       return;
     }
     const visible = parts.filter((_, i) => viewer.meshes[i] ? viewer.meshes[i].visible : true);
     const res = await exportParts(fmt, visible.length ? visible : parts, baseName());
     const blob = new Blob(res.chunks, { type: f.mime });
-    offerSave(blob, baseName() + '.' + f.ext, f.mime, res.triangles);
+    offerSave(blob, baseName() + '.' + f.ext, f.mime, res.triangles, fmt);
   } catch (err) {
     console.error(err);
     toast('Conversion failed: ' + (err.message || err));
@@ -550,19 +587,21 @@ function exportParts(format, parts, name) {
   });
 }
 
-function offerSave(blob, name, mime, triangles) {
-  state.pending = { blob, name, mime };
+// Result ready: the dialog footer swaps the Convert button for the file and its "Save / Share" button.
+function offerSave(blob, name, mime, triangles, fmt = state.exportFmt) {
+  if ($('#saveDialog').hidden) openDialog();
+  state.pending = { blob, name, mime, fmt };
   $('#saveName').textContent = name;
   $('#saveSize').textContent = fmtBytes(blob.size) + (triangles ? ' · ' + nf.format(triangles) + ' triangles' : '');
   $('#savebar').hidden = false;
+  $('#btnExport').hidden = true;
   document.body.dataset.saveReady = '1';
-  if (sheet.hidden) openSheet(sheet.dataset.panel && sheet.dataset.panel !== 'open' ? sheet.dataset.panel : 'convert');
-  requestAnimationFrame(() => $('#savebar').scrollIntoView({ behavior: 'smooth', block: 'end' }));
 }
 
 function hideSave() {
   state.pending = null;
   $('#savebar').hidden = true;
+  $('#btnExport').hidden = false;
   delete document.body.dataset.saveReady;
 }
 
@@ -638,7 +677,14 @@ window.addEventListener('hashchange', handleViewLink);
 // service worker (HTTPS only)
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 if ('serviceWorker' in navigator && window.isSecureContext && !local) {
+  const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
+  // A new version took over: reload right away if nothing is open, otherwise just tell the user.
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // first install, the page is already the current version
+    if (document.body.dataset.state === 'empty') location.reload();
+    else toast('A new version of 3D Viewer is ready: reload the page to use it.', 'info');
+  });
 }
 
 window.__app = { state, viewer, openFile, openRecent, renderRecent }; // for tools/e2e.mjs

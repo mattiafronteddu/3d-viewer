@@ -34,7 +34,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>
       <span class="ar-tag">AR</span>
     </button>
-    <button id="btnShare" class="tb-btn icon-only needs-file" data-tab="convert" aria-label="Save, share or convert" disabled>
+    <button id="btnShare" class="tb-btn icon-only needs-file" aria-label="Save, share or convert" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>
     </button>
   </header>
@@ -50,10 +50,11 @@
   </div>
 
   <div id="measureCard" class="card tool" hidden>
-    <div class="seg3" role="radiogroup" aria-label="Measure">
+    <div class="seg3 seg4" role="radiogroup" aria-label="Measure">
       <button data-measure="distance" class="on">Distance</button>
       <button data-measure="angle">Angle</button>
-      <button data-measure="diameter">Diameter</button>
+      <button data-measure="hole">Hole</button>
+      <button data-measure="axes">Axes</button>
     </div>
     <div id="measureOut" class="readout">Tap two points</div>
     <div class="tool-actions">
@@ -150,20 +151,31 @@
       <button id="btnShot" class="wide">PNG screenshot</button>
     </div>
 
-    <div class="panel" data-panel="convert">
-      <h2>Save / Share</h2>
-      <div id="fmtList" class="fmt-list"></div>
-      <p id="convNote" class="muted small"></p>
-      <button id="btnExport" class="primary wide">Save / Share</button>
-      <button id="btnViewLink" class="wide">Share a link to this view</button>
-    </div>
+  </div>
 
-    <div id="savebar" class="savebar" hidden>
-      <div>
-        <div id="saveName" class="save-name"></div>
-        <div id="saveSize" class="muted small"></div>
+  <!-- Save / Share: centred dialog; the action button is always visible in the footer -->
+  <div id="saveDialog" class="dialog-backdrop" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="saveTitle">
+      <header class="dialog-head">
+        <h2 id="saveTitle">Save / Share</h2>
+        <button id="saveClose" class="x" aria-label="Close">×</button>
+      </header>
+      <div class="dialog-body">
+        <div id="fmtList" class="fmt-grid"></div>
+        <p id="convNote" class="muted small note"></p>
       </div>
-      <button id="btnSave" class="primary">Save / Share</button>
+      <footer class="dialog-foot">
+        <div id="savebar" class="savebar" hidden>
+          <svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>
+          <div>
+            <div id="saveName" class="save-name"></div>
+            <div id="saveSize" class="muted small"></div>
+          </div>
+          <button id="btnSave" class="primary">Save / Share</button>
+        </div>
+        <button id="btnExport" class="primary wide">Save / Share</button>
+        <button id="btnViewLink" class="linkbtn">Share a link to this view</button>
+      </footer>
     </div>
   </div>
 

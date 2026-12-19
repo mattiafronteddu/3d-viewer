@@ -37,10 +37,16 @@ node tools/test-tess.mjs [file...] # statistiche del lettore tessellato su file 
 - **Parts:** albero dell'assieme dai percorsi delle parti (occhio = mostra/nascondi il ramo, tocco sul nome = seleziona), cursore **Explode**, dettagli del file.
 - **Selezione:** tocco sul modello → chip in alto con nome, **Isolate** / Show all.
 - **Display:** aspetto CAD / Metal / Plastic (riflessi da RoomEnvironment, tone mapping Neutral), ombra morbida, bordi, wireframe, asse verticale Z/Y, screenshot PNG.
-- **Measure:** distanza (con ΔX ΔY ΔZ nelle coordinate del file), angolo tra due facce (tra le normali), diametro da tre punti sul bordo di un foro. Aggancio al vertice entro 16 px; se il tocco sfiora il bordo del modello cerca la superficie in un anello di 4–9 px.
+- **Measure:** quattro modalità.
+  - *Distance*: due punti, con ΔX ΔY ΔZ nelle coordinate del file. *Angle*: tra due facce (tra le normali).
+  - *Hole*: un tocco sulla parete di un foro (o di un perno) → Ø, centro e asse, disegnati. Se il tocco non è su un cilindro, si possono toccare 3 punti sul bordo.
+  - *Axes*: due fori → interasse (distanza tra gli assi, con ΔX ΔY ΔZ e i due Ø); se gli assi non sono paralleli, distanza minima e angolo.
+  - Riconoscimento cilindri (`viewer.cylinderAt`): crescita della regione liscia dal triangolo toccato (si ferma agli spigoli > 25°, triangoli collegati per posizione, quindi funziona anche sugli STL), asse = autovettore minimo di Σ n nᵀ, poi solo le facce parallele all'asse (scarta raccordi e smussi), cerchio ai minimi quadrati (Kåsa); rifiuta se non è un cilindro (autovalori) o non è tondo (scarto > 3% del raggio).
+  - Aggancio al vertice entro 16 px; se il tocco sfiora il bordo del modello cerca la superficie in un anello di 4–9 px.
+  - Sul pezzo NX reale (Screwdriver fixing plate) trova Ø 8,5 / 4,5 / 4,2 / 3,3 / 5,5 / 40 con gli assi giusti, anche inclinati; < 1 ms per tocco.
 - **Section:** piano X/Y/Z con cursore e Flip; il taglio è "tappato" (facce interne disegnate piatte con il colore della parte scurito).
 - **AR** (solo dove `rel="ar"` è supportato, cioè Safari iOS/iPadOS): pulsante in alto, genera un USDZ (metri, Y su, appoggiato al pavimento) e apre AR Quick Look. **Non provato su un iPhone vero.**
-- **Save / Share** (pulsante in alto a destra): file originale (condiviso subito) oppure conversione in STEP, STL bin/ASCII, OBJ, PLY, **GLB**, **3MF**, **USDZ**; le parti nascoste sono escluse. "Share a link to this view": link con nome del file + camera (il file non viene caricato da nessuna parte); chi lo apre vede la vista se ha lo stesso file tra i recenti, altrimenti un messaggio.
+- **Save / Share** (pulsante in alto a destra): **popup centrato** (non più pannello dal basso, su richiesta dell'utente) con il file originale in evidenza (condiviso subito) e i formati di conversione in una griglia: STEP, STL bin/ASCII, OBJ, PLY, **GLB**, **3MF**, **USDZ**. Il pulsante d'azione è sempre visibile in fondo; dopo la conversione al suo posto compare il file pronto con "Save / Share". Le parti nascoste sono escluse. "Share a link to this view": link con nome del file + camera (il file non viene caricato da nessuna parte); chi lo apre vede la vista se ha lo stesso file tra i recenti, altrimenti un messaggio.
 
 ## Formati
 | Formato | Lettura | Scrittura |
@@ -62,7 +68,7 @@ node tools/test-tess.mjs [file...] # statistiche del lettore tessellato su file 
 - `app/js/step-tess.js`: parser STEP tessellato con colori, nomi, trasformazioni d'assieme (NAUO + ITEM_DEFINED_TRANSFORMATION), MAPPED_ITEM, esclusione delle PMI tessellate, rilevamento degli assiemi misti.
 - `app/js/writers.js`: writer puri senza three.js (anche GLB, 3MF e un mini writer ZIP); usati in Node nei test e nell'app dentro `export-worker.js`.
 - `app/js/recent.js`: file recenti in IndexedDB.
-- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.5.0`); se aggiungi file (anche librerie in `vendor/`), aggiungili a FILES. Il SW si registra solo in HTTPS.
+- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.6.0`); se aggiungi file (anche librerie in `vendor/`), aggiungili a FILES. Il SW si registra solo in HTTPS.
 - `tools/`: vendor, icons, serve, fixtures (modelli sintetici: box, superficie, cilindro, assieme tessellato, assieme misto), test-writers, test-tess, e2e, e2e-features.
 
 ## Convenzioni
@@ -73,7 +79,7 @@ node tools/test-tess.mjs [file...] # statistiche del lettore tessellato su file 
 ## Risultati dei test
 - `npm test`: STEP riletto da OpenCascade (triangoli, ingombro, colori, 3 solidi + 1 superficie); GLB riletto con GLTFLoader (mesh, nomi, metri/Y su, colore lineare); 3MF (pacchetto, oggetti, triangoli, vertici saldati, colore, compressione); lettore tessellato (assieme con istanze ruotate, strip/fan, MAPPED_ITEM, colori per faccia, PMI ignorate, assieme misto).
 - `e2e.mjs`: STL, OBJ, PLY, STEP B-rep, STEP tessellato, assieme misto si aprono, si condividono come originale e si esportano in STEP; barra delle viste; i tre pannelli hanno contenuto visibile.
-- `e2e-features.mjs`: albero (ASSY ×3, BLOCK ×2, STRIP), selezione da albero e da tocco, occhio, Isolate/Show all, esplosione (le parti di un'istanza si muovono insieme), **misure con tocchi veri sullo schermo** (diagonale 22,36 mm con ΔX/ΔY/ΔZ, angolo 90,0°, Ø 25,00 mm), sezione con tappo, aspetto Metal, ombra, import GLB e 3MF (ingombro esatto), export GLB/3MF riaperti nell'app, USDZ, recenti dopo un ricaricamento, link alla vista (camera ripristinata).
+- `e2e-features.mjs`: albero (ASSY ×3, BLOCK ×2, STRIP), selezione da albero e da tocco, occhio, Isolate/Show all, esplosione (le parti di un'istanza si muovono insieme), **misure con tocchi veri sullo schermo** (diagonale 22,36 mm con ΔX/ΔY/ΔZ, angolo 90,0°, foro Ø 13,20 dalla parete con centro e asse, lo stesso da 3 punti sul bordo, interasse 56,57 mm tra due tubi, faccia piana rifiutata), popup Save / Share con pulsante visibile, sezione con tappo, aspetto Metal, ombra, import GLB e 3MF (ingombro esatto), export GLB/3MF riaperti nell'app, USDZ, recenti dopo un ricaricamento, link alla vista (camera ripristinata).
 - File reale `AUTOMAT-M-018.6- Screwdriver fixing plate_v4.stp` (NX2506, AP214 B-rep, 3 parti): ~4,5 s, 4332 triangoli, colore 'medium steel' corretto.
 - **File pubblici NIST** (https://www.nist.gov/document/nist-pmi-step-files, 17 STEP AP242): `nist_ftc_08_asme1_ap242-e1-tg.stp` è tessellato reale e `step-tess.js` lo legge in 83 ms con lo stesso ingombro della versione B-rep; gli altri 16 vanno a OpenCascade; `nist_stc_07` manda in errore OpenCascade WASM (limite della libreria, messaggio chiaro).
 - Vecchio PC (da riverificare): `G2_omnihand_dual_NX.step` 82 MB tessellato in 2,5 s, 884k triangoli, 344 parti. STL 930k triangoli → STEP ≈ 737 MB (~820 byte/triangolo): l'app chiede conferma sopra 300 MB.

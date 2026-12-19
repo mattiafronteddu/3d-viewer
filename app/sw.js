@@ -1,6 +1,6 @@
 // Service worker: caches the whole app (including the 7.6 MB OpenCascade WASM) so it works offline.
 // Bump VERSION on every release so phones pick up the new files.
-const VERSION = 'v1.5.0';
+const VERSION = 'v1.6.0';
 const CACHE = '3dviewer-' + VERSION;
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',

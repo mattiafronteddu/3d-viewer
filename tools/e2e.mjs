@@ -115,7 +115,7 @@ try {
 
     // every sheet must actually show its panel (a CSS selector left behind once made "Display" empty)
     if (f === files[0]) {
-      for (const tab of ['info', 'display', 'convert']) {
+      for (const tab of ['info', 'display']) {
         await page.click(`[data-tab="${tab}"]`);
         await new Promise((res) => setTimeout(res, 400));
         const h = await page.evaluate((t) => {
@@ -141,8 +141,15 @@ try {
     // export to STEP through the UI
     if (ok) {
       await page.evaluate(() => { delete document.body.dataset.saveReady; document.querySelectorAll('.toast').forEach((t) => t.remove()); });
-      await page.click('#btnShare'); // share button, top right
-      await new Promise((res) => setTimeout(res, 400)); // sheet slide-in animation
+      await page.click('#btnShare'); // share button, top right -> Save / Share dialog
+      await new Promise((res) => setTimeout(res, 300)); // pop-in animation
+      // the dialog fits the screen and its action button is visible (it used to be hidden below the list)
+      const dlg = await page.evaluate(() => {
+        const b = document.getElementById('btnExport').getBoundingClientRect();
+        return { open: !document.getElementById('saveDialog').hidden, btnVisible: b.height > 0 && b.bottom <= innerHeight && b.top >= 0 };
+      });
+      if (!dlg.open || !dlg.btnVisible) failed++;
+      console.log(`     ${dlg.open && dlg.btnVisible ? 'ok' : 'FAIL'} popup Save / Share aperto, pulsante visibile`);
       // default choice: the original file, shared directly in the same tap
       const orig = await page.evaluate(() => ({
         checked: document.querySelector('input[name="fmt"]:checked')?.value,
@@ -155,14 +162,16 @@ try {
       if (!origOk) failed++;
       console.log(`     ${origOk ? 'ok' : 'FAIL'} file originale: ${orig.checked}, "${orig.button}", condiviso ${shared}`);
       if (f === files[0]) await page.screenshot({ path: join(out, 'e2e-04-share.png') });
-      await page.click('input[name="fmt"][value="step"]');
+      await page.click('label:has(input[name="fmt"][value="step"])'); // the radio itself is hidden in the tile
+      const conv = await page.evaluate(() => document.getElementById('btnExport').textContent);
+      if (conv !== 'Convert to STEP') failed++;
       await page.click('#btnExport');
       await page.waitForFunction(() => document.body.dataset.saveReady === '1' || document.querySelector('.toast'), { timeout: 600000 });
       const save = await page.evaluate(() => ({ ready: !!document.body.dataset.saveReady, size: document.getElementById('saveSize').textContent, toast: document.querySelector('.toast')?.textContent }));
       if (!save.ready) failed++;
       console.log(`     export STEP: ${save.ready ? save.size : 'FAIL ' + save.toast}`);
       if (f === files[0]) await page.screenshot({ path: join(out, 'e2e-02-convert.png') });
-      await page.click('#btnShare');
+      await page.click('#saveClose');
     }
   }
   if (logs.length) console.log('\nConsole:\n  ' + logs.join('\n  '));

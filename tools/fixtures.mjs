@@ -51,6 +51,26 @@ export function makeCylinder(name, [cx, cy], r, h, seg, color = null) {
   return { name, positions: new Float32Array(P), indices: new Uint32Array(I), color };
 }
 
+// Closed tube (a round hole through a cylinder), axis Z, centred at (cx, cy): outer wall, inner wall (the
+// hole), top and bottom rings. seg vertices per rim.
+export function makeTube(name, [cx, cy], rOut, rIn, h, seg, color = null) {
+  const P = [], I = [];
+  const ring = (r, z) => {
+    const base = P.length / 3;
+    for (let i = 0; i < seg; i++) { const a = (i / seg) * 2 * Math.PI; P.push(cx + r * Math.cos(a), cy + r * Math.sin(a), z); }
+    return base;
+  };
+  const ob = ring(rOut, 0), ot = ring(rOut, h), ib = ring(rIn, 0), it = ring(rIn, h);
+  for (let i = 0; i < seg; i++) {
+    const j = (i + 1) % seg;
+    I.push(ob + i, ob + j, ot + j, ob + i, ot + j, ot + i); // outer wall, outward
+    I.push(ib + j, ib + i, it + i, ib + j, it + i, it + j); // inner wall, facing the axis
+    I.push(ot + i, ot + j, it + j, ot + i, it + j, it + i); // top ring, +Z
+    I.push(ob + j, ob + i, ib + i, ob + j, ib + i, ib + j); // bottom ring, -Z
+  }
+  return { name, positions: new Float32Array(P), indices: new Uint32Array(I), color };
+}
+
 // AP242 tessellated assembly:
 //  ASSY
 //   ├─ BLOCK (identity)            TESSELLATED_SOLID, 12 triangles, red; one face blue (2 tris)

@@ -431,9 +431,14 @@ export class Viewer {
   }
 
   measureHint() {
-    const need = { distance: 2, angle: 2, diameter: 3 }[this.measureMode] || 0;
-    const what = { distance: 'Tap two points', angle: 'Tap two faces', diameter: 'Tap three points on the edge of a hole' }[this.measureMode] || '';
-    return this.pending.length ? `${what} (${this.pending.length}/${need})` : what;
+    const n = this.pending.length;
+    switch (this.measureMode) {
+      case 'distance': return n ? 'Tap the second point' : 'Tap two points';
+      case 'angle': return n ? 'Tap the second face' : 'Tap two faces';
+      case 'hole': return n ? `Tap ${3 - n} more point${3 - n > 1 ? 's' : ''} on the edge (${n}/3)` : 'Tap the inside wall of a hole (or a shaft)';
+      case 'axes': return n ? 'Tap the second hole' : 'Tap the walls of two holes';
+      default: return '';
+    }
   }
 
   // Hit point, snapped to the nearest triangle corner when it is close on screen.
@@ -467,61 +472,256 @@ export class Viewer {
     }
     const normal = hit.face.normal.clone().transformDirection(m.matrixWorld);
     if (normal.dot(this.raycaster.ray.direction) > 0) normal.negate(); // towards the viewer
-    return { p: best || hit.point.clone(), n: normal, snapped: !!best };
+    return { p: best || hit.point.clone(), n: normal, snapped: !!best, hit };
   }
 
   measureTap(clientX, clientY) {
+    const mode = this.measureMode;
     const q = this.measurePoint(clientX, clientY);
     if (!q) return;
-    this.pending.push(q);
     this.pending.objects = this.pending.objects || [];
-    const dot = this.marker(q.p);
-    this.pending.objects.push(dot);
-    const need = { distance: 2, angle: 2, diameter: 3 }[this.measureMode];
-    if (this.pending.length >= need) {
-      const res = this.completeMeasure(this.pending);
-      this.measures.push(res);
-      this.pending = [];
-      if (this.onMeasure) this.onMeasure(res.text);
-    } else if (this.onMeasure) {
-      this.onMeasure(this.measureHint());
+    const say = (t) => { if (this.onMeasure) this.onMeasure(t); };
+
+    if (mode === 'hole' || mode === 'axes') {
+      // a tap on a cylindrical wall gives the whole hole: axis, centre, diameter
+      const cyl = this.pending.length && mode === 'hole' ? null : this.cylinderAt(q.hit);
+      if (cyl) {
+        if (mode === 'hole') {
+          this.clearPending();
+          this.finishMeasure(this.holeMeasure(cyl));
+        } else {
+          this.pending.push({ cyl, p: cyl.center });
+          this.pending.objects.push(...this.drawHole(cyl));
+          if (this.pending.length === 2) this.finishMeasure(this.axesMeasure(this.pending));
+          else say(this.measureHint());
+        }
+        this.dirty = true;
+        return;
+      }
+      if (mode === 'axes') {
+        say('That is not a hole or a shaft: tap the inside wall of a round hole');
+        return;
+      }
+      // hole mode, not on a cylinder: fall back to three points on the edge
+      this.pending.push(q);
+      this.pending.objects.push(this.marker(q.p));
+      if (this.pending.length === 3) {
+        const c = circumcircle(...this.pending.map((x) => x.p));
+        if (c) this.finishMeasure(this.holeMeasure({ center: c.center, dir: c.n, r: c.r }, true));
+        else { this.clearPending(); say('The three points are in line: tap three points spread around the edge'); }
+      } else {
+        say(this.pending.length === 1 ? 'Not a round wall. Tap 2 more points on the edge of the hole (1/3), or tap its inside wall' : this.measureHint());
+      }
+      this.dirty = true;
+      return;
     }
+
+    this.pending.push(q);
+    this.pending.objects.push(this.marker(q.p));
+    if (this.pending.length >= 2) this.finishMeasure(this.completeMeasure(this.pending));
+    else say(this.measureHint());
     this.dirty = true;
   }
 
+  finishMeasure(res) {
+    res.objects = [...(this.pending.objects || []), ...res.objects];
+    this.measures.push(res);
+    this.pending = [];
+    if (this.onMeasure) this.onMeasure(res.text);
+    this.dirty = true;
+  }
+
+  // Model coordinates for readouts (the view rotates the model when Z is up)
+  toModelPoint(p) { return p.clone().applyMatrix4(new THREE.Matrix4().copy(this.root.matrixWorld).invert()); }
+  toModelDir(d) { return d.clone().transformDirection(new THREE.Matrix4().copy(this.root.matrixWorld).invert()); }
+
+  holeMeasure(cyl, fromEdge = false) {
+    const fmt = fmtMM;
+    const objects = fromEdge ? [this.circleLine(circleBasis(cyl))] : this.drawHole(cyl);
+    const c = this.toModelPoint(cyl.center), d = this.toModelDir(cyl.dir);
+    if (d.x + d.y + d.z < 0) d.negate();
+    const axis = `axis ${fmtDir(d)}`;
+    const el = this.label('Ø ' + fmt(cyl.r * 2) + ' mm', cyl.center);
+    return {
+      objects, el, hole: cyl,
+      text: `Hole Ø ${fmt(cyl.r * 2)} mm · centre X ${fmt(c.x)} Y ${fmt(c.y)} Z ${fmt(c.z)} · ${axis}` +
+        (fromEdge ? ' (from 3 edge points)' : ''),
+    };
+  }
+
+  // Distance between two hole axes: the shortest segment between the two lines.
+  axesMeasure([h1, h2]) {
+    const A = h1.cyl, B = h2.cyl;
+    const p1 = A.center, d1 = A.dir, p2 = B.center, d2 = B.dir;
+    const angle = THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.abs(d1.dot(d2)))));
+    let c1, c2;
+    if (angle < 0.5) { // parallel: perpendicular from the first centre to the second axis
+      c1 = p1.clone();
+      c2 = p2.clone().addScaledVector(d2, p1.clone().sub(p2).dot(d2));
+    } else {
+      const w = p1.clone().sub(p2), a = d1.dot(d1), b = d1.dot(d2), c = d2.dot(d2), d = d1.dot(w), e = d2.dot(w);
+      const den = a * c - b * b;
+      c1 = p1.clone().addScaledVector(d1, (b * e - c * d) / den);
+      c2 = p2.clone().addScaledVector(d2, (a * e - b * d) / den);
+    }
+    const dist = c1.distanceTo(c2);
+    const dm = this.toModelPoint(c2).sub(this.toModelPoint(c1));
+    const objects = [this.line([c1, c2])];
+    const el = this.label(fmtMM(dist) + ' mm', c1.clone().add(c2).multiplyScalar(0.5));
+    const dia = `Ø ${fmtMM(A.r * 2)} / Ø ${fmtMM(B.r * 2)}`;
+    const text = angle < 0.5
+      ? `Axis distance ${fmtMM(dist)} mm · ΔX ${fmtMM(dm.x)} · ΔY ${fmtMM(dm.y)} · ΔZ ${fmtMM(dm.z)} · ${dia}`
+      : `Axes not parallel (${angle.toFixed(1)}°): shortest distance ${fmtMM(dist)} mm · ${dia}`;
+    return { objects, el, text };
+  }
+
+  // Axis (dashed, a bit longer than the hole), rim circle and centre point of a recognised cylinder.
+  drawHole(cyl) {
+    const ext = Math.max(cyl.length || 0, cyl.r * 2) * 0.25;
+    const a = cyl.a ? cyl.a.clone().addScaledVector(cyl.dir, -ext) : cyl.center.clone().addScaledVector(cyl.dir, -cyl.r * 1.5);
+    const b = cyl.b ? cyl.b.clone().addScaledVector(cyl.dir, ext) : cyl.center.clone().addScaledVector(cyl.dir, cyl.r * 1.5);
+    return [this.line([a, b], true), this.circleLine(circleBasis(cyl)), this.marker(cyl.center)];
+  }
+
+  // Recognises the cylindrical surface (hole wall or shaft) around a hit triangle.
+  // Grows a region of smoothly connected triangles (stops at sharp edges), takes as axis the direction
+  // perpendicular to all their normals (smallest eigenvector of Σ n nᵀ), then fits a circle to the points
+  // projected on the plane across the axis. Returns null when the surface is not a cylinder.
+  cylinderAt(hit) {
+    if (!hit || hit.faceIndex == null) return null;
+    const m = hit.object, g = m.geometry;
+    const pos = g.getAttribute('position'), index = g.index;
+    const nt = index ? index.count / 3 : pos.count / 3;
+    const vi = index ? (t, k) => index.getX(t * 3 + k) : (t, k) => t * 3 + k;
+
+    // vertex -> position key (welds STL-like meshes), key -> triangles (CSR); cached per mesh
+    let adj = m.userData.adj;
+    if (!adj) {
+      const bb = g.boundingBox, q = (bb.max.clone().sub(bb.min).length() || 1) * 1e-7;
+      const keys = new Map(), vkey = new Int32Array(pos.count);
+      for (let v = 0; v < pos.count; v++) {
+        const k = Math.round(pos.getX(v) / q) + ',' + Math.round(pos.getY(v) / q) + ',' + Math.round(pos.getZ(v) / q);
+        let id = keys.get(k);
+        if (id === undefined) { id = keys.size; keys.set(k, id); }
+        vkey[v] = id;
+      }
+      const count = new Int32Array(keys.size + 1);
+      for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) count[vkey[vi(t, k)] + 1]++;
+      for (let i = 1; i < count.length; i++) count[i] += count[i - 1];
+      const list = new Int32Array(nt * 3), fill = count.slice(0, -1);
+      for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) list[fill[vkey[vi(t, k)]]++] = t;
+      adj = m.userData.adj = { vkey, start: count, list };
+    }
+
+    const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+    const triNormal = (t, out) => {
+      A.fromBufferAttribute(pos, vi(t, 0)); B.fromBufferAttribute(pos, vi(t, 1)); C.fromBufferAttribute(pos, vi(t, 2));
+      out.subVectors(C, B).cross(B.clone().sub(A));
+      const area = out.length();
+      if (area > 0) out.divideScalar(area);
+      return area;
+    };
+
+    // region growing over a smooth surface (neighbour normals within 25°)
+    const LIMIT = 30000, COS = Math.cos(THREE.MathUtils.degToRad(25));
+    const seen = new Set([hit.faceIndex]), queue = [hit.faceIndex], region = [];
+    const nA = new THREE.Vector3(), nB = new THREE.Vector3();
+    while (queue.length && region.length < LIMIT) {
+      const t = queue.shift();
+      if (triNormal(t, nA) <= 0) continue;
+      region.push(t);
+      for (let k = 0; k < 3; k++) {
+        const key = adj.vkey[vi(t, k)];
+        for (let s = adj.start[key]; s < adj.start[key + 1]; s++) {
+          const u = adj.list[s];
+          if (seen.has(u)) continue;
+          seen.add(u);
+          if (triNormal(u, nB) > 0 && Math.abs(nA.dot(nB)) >= COS) queue.push(u);
+        }
+      }
+    }
+    if (region.length < 6) return null;
+
+    const fit = (tris) => {
+      const M = [0, 0, 0, 0, 0, 0]; // xx xy xz yy yz zz
+      const n = new THREE.Vector3();
+      for (const t of tris) {
+        const w = triNormal(t, n);
+        M[0] += w * n.x * n.x; M[1] += w * n.x * n.y; M[2] += w * n.x * n.z;
+        M[3] += w * n.y * n.y; M[4] += w * n.y * n.z; M[5] += w * n.z * n.z;
+      }
+      return eigenSym3(M);
+    };
+    let eig = fit(region);
+    let axis = eig.vectors[0];
+    // keep only the faces that really run along the axis (drops tangent fillets, chamfers, planes)
+    const n = new THREE.Vector3();
+    const wall = region.filter((t) => { triNormal(t, n); return Math.abs(n.dot(axis)) < 0.2; });
+    if (wall.length < 6) return null;
+    eig = fit(wall);
+    axis = eig.vectors[0];
+    const sum = eig.values[0] + eig.values[1] + eig.values[2];
+    if (!(sum > 0) || eig.values[0] / sum > 0.03 || eig.values[1] / sum < 0.08) return null; // not a cylinder / too flat an arc
+
+    // circle fit (Kåsa) in the plane across the axis, on the wall vertices
+    const u = new THREE.Vector3(), v = new THREE.Vector3();
+    perpBasis(axis, u, v);
+    const pts = [], used = new Set(), P = new THREE.Vector3();
+    for (const t of wall) for (let k = 0; k < 3; k++) {
+      const id = vi(t, k);
+      if (used.has(adj.vkey[id])) continue;
+      used.add(adj.vkey[id]);
+      P.fromBufferAttribute(pos, id);
+      pts.push([P.dot(u), P.dot(v), P.dot(axis)]);
+    }
+    if (pts.length < 5) return null;
+    let mx = 0, my = 0;
+    for (const p of pts) { mx += p[0]; my += p[1]; }
+    mx /= pts.length; my /= pts.length;
+    let Sxx = 0, Sxy = 0, Syy = 0, Sx = 0, Sy = 0, Sz = 0, Sxz = 0, Syz = 0;
+    for (const p of pts) {
+      const x = p[0] - mx, y = p[1] - my, z = x * x + y * y;
+      Sxx += x * x; Sxy += x * y; Syy += y * y; Sx += x; Sy += y; Sz += z; Sxz += x * z; Syz += y * z;
+    }
+    const N = pts.length;
+    // [Sxx Sxy Sx; Sxy Syy Sy; Sx Sy N] [D E F]ᵀ = -[Sxz Syz Sz]ᵀ
+    const sol = solve3([Sxx, Sxy, Sx, Sxy, Syy, Sy, Sx, Sy, N], [-Sxz, -Syz, -Sz]);
+    if (!sol) return null;
+    const cx = -sol[0] / 2, cy = -sol[1] / 2, r = Math.sqrt(cx * cx + cy * cy - sol[2]);
+    if (!(r > 0)) return null;
+    let rms = 0;
+    for (const p of pts) rms += (Math.hypot(p[0] - mx - cx, p[1] - my - cy) - r) ** 2;
+    rms = Math.sqrt(rms / N);
+    if (rms > r * 0.03) return null; // not round
+    let tmin = Infinity, tmax = -Infinity;
+    for (const p of pts) { tmin = Math.min(tmin, p[2]); tmax = Math.max(tmax, p[2]); }
+    const onAxis = (t) => u.clone().multiplyScalar(cx + mx).addScaledVector(v, cy + my).addScaledVector(axis, t);
+    const toW = m.matrixWorld;
+    const a = onAxis(tmin).applyMatrix4(toW), b = onAxis(tmax).applyMatrix4(toW);
+    const dir = axis.clone().transformDirection(toW);
+    return { center: a.clone().add(b).multiplyScalar(0.5), dir, r, a, b, length: a.distanceTo(b), tris: wall.length };
+  }
+
+  // distance and angle (two picked points)
   completeMeasure(pts) {
-    const objects = pts.objects || [];
-    const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(3));
-    const toModel = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
+    const objects = [];
+    const fmt = fmtMM;
     let text, at, label;
     if (this.measureMode === 'distance') {
       const [a, b] = pts.map((x) => x.p);
       objects.push(this.line([a, b]));
       const d = a.distanceTo(b);
-      const dm = b.clone().applyMatrix4(toModel).sub(a.clone().applyMatrix4(toModel));
+      const dm = this.toModelPoint(b).sub(this.toModelPoint(a));
       label = fmt(d) + ' mm';
       text = `Distance ${fmt(d)} mm · ΔX ${fmt(dm.x)} · ΔY ${fmt(dm.y)} · ΔZ ${fmt(dm.z)}`;
       at = a.clone().add(b).multiplyScalar(0.5);
-    } else if (this.measureMode === 'angle') {
+    } else {
       const [a, b] = pts;
       const ang = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(a.n.dot(b.n), -1, 1)));
       objects.push(this.line([a.p, b.p], true));
       label = ang.toFixed(1) + '°';
       text = `Angle between the faces ${ang.toFixed(1)}° (between their normals)`;
       at = a.p.clone().add(b.p).multiplyScalar(0.5);
-    } else {
-      const [a, b, c] = pts.map((x) => x.p);
-      const circ = circumcircle(a, b, c);
-      if (!circ) {
-        text = 'The three points are in line: tap three points spread around the hole';
-        label = '–';
-        at = b.clone();
-      } else {
-        objects.push(this.circleLine(circ));
-        label = 'Ø ' + fmt(circ.r * 2) + ' mm';
-        text = `Diameter ${fmt(circ.r * 2)} mm · radius ${fmt(circ.r)} mm`;
-        at = circ.center.clone();
-      }
     }
     const el = this.label(label, at);
     return { text, objects, el, value: label };
@@ -773,6 +973,83 @@ function circumcircle(a, b, c) {
   const center = a.clone().add(off);
   const r = off.length();
   const u = a.clone().sub(center).normalize();
-  const v = new THREE.Vector3().crossVectors(n.normalize(), u).normalize();
-  return { center, r, u, v };
+  n.normalize();
+  const v = new THREE.Vector3().crossVectors(n, u).normalize();
+  return { center, r, u, v, n };
+}
+
+// { center, dir, r } -> { center, r, u, v } for circleLine
+function circleBasis(c) {
+  const u = new THREE.Vector3(), v = new THREE.Vector3();
+  perpBasis(c.dir, u, v);
+  return { center: c.center, r: c.r, u, v };
+}
+
+// Two unit vectors perpendicular to n and to each other.
+function perpBasis(n, u, v) {
+  const t = Math.abs(n.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  u.crossVectors(n, t).normalize();
+  v.crossVectors(n, u).normalize();
+}
+
+const fmtMM = (v) => {
+  if (Math.abs(v) < 0.0005) v = 0; // no "-0.000"
+  return Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(3);
+};
+// unit direction, with the main axis named when it is one (e.g. "Z", "−X")
+function fmtDir(d) {
+  const names = ['X', 'Y', 'Z'];
+  for (let i = 0; i < 3; i++) {
+    const c = d.getComponent(i);
+    if (Math.abs(Math.abs(c) - 1) < 1e-4) return (c < 0 ? '−' : '') + names[i];
+  }
+  return `(${d.x.toFixed(3)}, ${d.y.toFixed(3)}, ${d.z.toFixed(3)})`;
+}
+
+// Eigen-decomposition of a symmetric 3x3 matrix [xx xy xz yy yz zz] (Jacobi).
+// Returns eigenvalues ascending with their unit eigenvectors.
+function eigenSym3(m) {
+  const a = [[m[0], m[1], m[2]], [m[1], m[3], m[4]], [m[2], m[4], m[5]]];
+  const V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
+    const off = Math.abs(a[0][1]) + Math.abs(a[0][2]) + Math.abs(a[1][2]);
+    if (off < 1e-14 * (Math.abs(a[0][0]) + Math.abs(a[1][1]) + Math.abs(a[2][2]) + 1e-300)) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(a[p][q]) < 1e-300) continue;
+      const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) { // A = Jᵀ A J
+        const akp = a[k][p], akq = a[k][q];
+        a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq;
+      }
+      for (let k = 0; k < 3; k++) {
+        const apk = a[p][k], aqk = a[q][k];
+        a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk;
+      }
+      for (let k = 0; k < 3; k++) {
+        const vkp = V[k][p], vkq = V[k][q];
+        V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq;
+      }
+    }
+  }
+  const order = [0, 1, 2].sort((i, j) => a[i][i] - a[j][j]);
+  return {
+    values: order.map((i) => a[i][i]),
+    vectors: order.map((i) => new THREE.Vector3(V[0][i], V[1][i], V[2][i]).normalize()),
+  };
+}
+
+// Solves a 3x3 linear system (row-major m) with Cramer's rule; null when singular.
+function solve3(m, b) {
+  const det = (x) => x[0] * (x[4] * x[8] - x[5] * x[7]) - x[1] * (x[3] * x[8] - x[5] * x[6]) + x[2] * (x[3] * x[7] - x[4] * x[6]);
+  const D = det(m);
+  if (!D || !Number.isFinite(D)) return null;
+  const out = [];
+  for (let c = 0; c < 3; c++) {
+    const x = m.slice();
+    for (let r = 0; r < 3; r++) x[r * 3 + c] = b[r];
+    out.push(det(x) / D);
+  }
+  return out;
 }
