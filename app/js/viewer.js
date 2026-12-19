@@ -1,9 +1,16 @@
-// three.js viewer: orbit/pinch, standard views, edges, wireframe, Z/Y up, PNG screenshot.
+// three.js viewer: orbit/pinch, standard views, edges, wireframe, Z/Y up, looks (CAD / metal / plastic)
+// with environment reflections and a soft ground shadow, tap-to-select, exploded view, section plane
+// with coloured caps, measurements (distance / angle / diameter) and USDZ export for AR Quick Look.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const DEFAULT_COLOR = [0.72, 0.74, 0.78];
+const ALUMINIUM = [0.80, 0.81, 0.83];
 const EDGE_AUTO_LIMIT = 400000; // triangles: above this, edges are off by default (slow to compute)
+const SELECT_EMISSIVE = new THREE.Color(0x1f6feb);
+const MEASURE_COLOR = 0xffb020;
+const SNAP_PX = 16; // a tap this close to a triangle corner snaps to the vertex
 
 // View directions in world space (Y up), from the target towards the camera.
 const VIEWS = {
@@ -16,34 +23,69 @@ const VIEWS = {
   bottom: [0, -1, 0.0001],
 };
 
+const LOOKS = {
+  cad: { metalness: 0.05, roughness: 0.6, env: 0.35 },
+  metal: { metalness: 0.9, roughness: 0.32, env: 1.0 },
+  plastic: { metalness: 0.0, roughness: 0.38, env: 0.55 },
+};
+
 export class Viewer {
   constructor(container) {
     this.container = container;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setClearColor(0x161b22);
+    this.renderer.localClippingEnabled = true;
+    // neutral tone mapping: no blown-out whites with the environment light, CAD colours stay recognisable
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
     this.camera.position.set(100, 80, 100);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x404650, 1.6));
-    this.headLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    // image-based lighting for reflections + a head light that follows the camera
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x404650, 0.55);
+    this.scene.add(this.hemi);
+    this.headLight = new THREE.DirectionalLight(0xffffff, 0.9);
     this.camera.add(this.headLight);
     this.headLight.position.set(0.5, 1, 0.3);
     this.scene.add(this.camera);
 
-    this.root = new THREE.Group(); // rotated for Z-up models
+    this.root = new THREE.Group(); // model coordinates (mm), rotated for Z-up models
     this.scene.add(this.root);
     this.upAxis = 'Z';
     this.root.rotation.x = -Math.PI / 2;
+    this.overlay = new THREE.Group(); // measurements, in world coordinates
+    this.scene.add(this.overlay);
 
     this.showEdges = false;
     this.wireframe = false;
+    this.look = 'cad';
+    this.showShadow = true;
+    this.shadow = null;
     this.meshes = [];
     this.view = 'iso';
-    this.onViewChange = null; // callback(viewName | null)
+    this.selected = null; // Set of group ids
+    this.explodeT = 0;
+    this.section = { axis: null, t: 0.5, flip: false };
+    this.measureMode = null; // 'distance' | 'angle' | 'diameter' | null
+    this.measures = [];
+    this.pending = [];
+    this.labels = [];
+    this.insets = { top: 0, bottom: 0 }; // px of UI covering the model (see fitAlong)
+    this.standardView = false; // true while the camera is on a standard view, until the user orbits
+    this.onViewChange = null; // (viewName | null)
+    this.onSelect = null; // (partIndex | null)
+    this.onMeasure = null; // (text)
+
+    this.labelLayer = document.createElement('div');
+    this.labelLayer.className = 'vlabels';
+    container.appendChild(this.labelLayer);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -51,7 +93,13 @@ export class Viewer {
     this.controls.screenSpacePanning = true;
     this.controls.addEventListener('change', () => { this.dirty = true; });
     // the user is orbiting/panning by hand: no standard view is active any more
-    this.controls.addEventListener('start', () => { if (this.onViewChange) this.onViewChange(null); });
+    this.controls.addEventListener('start', () => {
+      this.standardView = false;
+      if (this.onViewChange) this.onViewChange(null);
+    });
+
+    this.raycaster = new THREE.Raycaster();
+    this.setupTap();
 
     this.dirty = true;
     new ResizeObserver(() => this.resize()).observe(container);
@@ -62,6 +110,7 @@ export class Viewer {
       if (moved || this.dirty) {
         this.dirty = false;
         this.renderer.render(this.scene, this.camera);
+        this.updateLabels();
       }
     };
     loop();
@@ -77,14 +126,20 @@ export class Viewer {
     this.dirty = true;
   }
 
+  // ------------------------------------------------------------------ model
+
   clear() {
+    this.clearMeasures();
     for (const m of this.meshes) {
       m.geometry.dispose();
       m.material.dispose();
       if (m.userData.edges) { m.userData.edges.geometry.dispose(); m.userData.edges.material.dispose(); }
+      m.userData.cap.material.dispose();
     }
     this.root.clear();
     this.meshes = [];
+    this.selected = null;
+    this.explodeT = 0;
     this.dirty = true;
   }
 
@@ -108,12 +163,8 @@ export class Viewer {
       }
       g.computeVertexNormals();
       g.computeBoundingBox();
-      const col = p.color || (vertexColors ? [1, 1, 1] : DEFAULT_COLOR);
       const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color().setRGB(col[0], col[1], col[2], THREE.SRGBColorSpace),
         vertexColors,
-        metalness: 0.05,
-        roughness: 0.65,
         side: THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: 1,
@@ -122,14 +173,27 @@ export class Viewer {
       });
       const mesh = new THREE.Mesh(g, mat);
       mesh.name = p.name || 'part ' + (i + 1);
-      mesh.userData.partIndex = i;
+      mesh.userData = { partIndex: i, group: p.group ?? i, color: p.color, vertexColors };
+      // section cap: the inside (back faces) drawn flat, visible only where the plane cuts the solid
+      const cap = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.BackSide }));
+      cap.visible = false;
+      cap.renderOrder = -1;
+      mesh.add(cap);
+      mesh.userData.cap = cap;
       this.root.add(mesh);
       this.meshes.push(mesh);
       triangles += (p.indices ? p.indices.length : p.positions.length / 3) / 3;
     });
     this.triangles = triangles;
+    this.root.updateMatrixWorld(true);
+    this.modelBox = new THREE.Box3();
+    for (const m of this.meshes) this.modelBox.union(m.geometry.boundingBox);
+    this.prepareExplode();
     this.showEdges = triangles <= EDGE_AUTO_LIMIT;
+    this.applyLook();
     this.applyEdges();
+    this.applySection();
+    this.updateShadow();
     this.setView('iso');
   }
 
@@ -139,8 +203,7 @@ export class Viewer {
     this.root.updateMatrixWorld(true);
     for (const m of this.meshes) {
       if (!m.visible) continue;
-      const mb = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld);
-      b.union(mb);
+      b.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld));
     }
     return b;
   }
@@ -149,15 +212,21 @@ export class Viewer {
     const m = this.meshes[i];
     if (!m) return;
     m.visible = v;
-    if (m.userData.edges) m.userData.edges.visible = v && this.showEdges;
+    this.updateShadow();
     this.dirty = true;
   }
 
   setUpAxis(axis) {
     this.upAxis = axis;
     this.root.rotation.x = axis === 'Z' ? -Math.PI / 2 : 0;
+    this.root.updateMatrixWorld(true);
+    this.clearMeasures();
+    this.applySection();
+    this.updateShadow();
     this.setView(this.view);
   }
+
+  // ------------------------------------------------------------------ appearance
 
   setWireframe(on) {
     this.wireframe = on;
@@ -171,22 +240,382 @@ export class Viewer {
     for (const m of this.meshes) {
       if (this.showEdges && !m.userData.edges) {
         const eg = new THREE.EdgesGeometry(m.geometry, 30);
-        const line = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x0d1117, transparent: true, opacity: 0.55 }));
+        const line = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({
+          color: 0x0d1117, transparent: true, opacity: 0.55, clippingPlanes: this.clipPlanes(),
+        }));
         m.add(line);
         m.userData.edges = line;
       }
-      if (m.userData.edges) m.userData.edges.visible = this.showEdges && m.visible;
+      if (m.userData.edges) m.userData.edges.visible = this.showEdges;
     }
     this.dirty = true;
   }
 
-  // Fits the box in the viewport for the current (or given) view direction.
-  // Works on the projected box so the model fills the screen both vertically and horizontally.
+  setLook(look) { if (LOOKS[look]) { this.look = look; this.applyLook(); } }
+
+  applyLook() {
+    const L = LOOKS[this.look];
+    for (const m of this.meshes) {
+      const u = m.userData;
+      let c = u.vertexColors ? [1, 1, 1] : u.color || DEFAULT_COLOR;
+      if (this.look === 'metal' && !u.color && !u.vertexColors) c = ALUMINIUM;
+      m.material.color.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+      m.material.metalness = L.metalness;
+      m.material.roughness = L.roughness;
+      m.material.envMapIntensity = L.env;
+      m.material.emissive.copy(this.selected && this.selected.has(u.group) ? SELECT_EMISSIVE : new THREE.Color(0));
+      m.material.emissiveIntensity = 0.5;
+      m.material.needsUpdate = true;
+      u.cap.material.color.copy(m.material.color).multiplyScalar(0.55);
+    }
+    this.dirty = true;
+  }
+
+  setShadow(on) { this.showShadow = on; this.updateShadow(); }
+
+  // Soft "contact" shadow: a radial gradient on a plane just under the model.
+  updateShadow() {
+    if (this.shadow) { this.scene.remove(this.shadow); this.shadow.geometry.dispose(); this.shadow.material.map.dispose(); this.shadow.material.dispose(); this.shadow = null; }
+    if (!this.showShadow || !this.meshes.length) { this.dirty = true; return; }
+    const b = this.box();
+    if (b.isEmpty()) return;
+    const size = b.getSize(new THREE.Vector3());
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const ctx = cv.getContext('2d');
+    const gr = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(0,0,0,0.38)');
+    gr.addColorStop(0.5, 'rgba(0,0,0,0.16)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(size.x * 1.5 || 1, size.z * 1.5 || 1),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    this.shadow.rotation.x = -Math.PI / 2;
+    const c = b.getCenter(new THREE.Vector3());
+    this.shadow.position.set(c.x, b.min.y - Math.max(size.y, 1e-3) * 0.01, c.z);
+    this.shadow.renderOrder = -2;
+    this.scene.add(this.shadow);
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ selection
+
+  setupTap() {
+    const el = this.renderer.domElement;
+    let down = null, pointers = 0;
+    el.addEventListener('pointerdown', (e) => {
+      pointers++;
+      down = pointers === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+    });
+    const up = (e) => {
+      pointers = Math.max(0, pointers - 1);
+      if (down && e.type === 'pointerup' && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8 && performance.now() - down.t < 600) {
+        this.tap(e.clientX, e.clientY);
+      }
+      down = null;
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  }
+
+  tap(clientX, clientY) {
+    if (this.measureMode) { this.measureTap(clientX, clientY); return; }
+    const hit = this.pick(clientX, clientY);
+    this.select(hit ? [hit.object.userData.group] : null);
+    if (this.onSelect) this.onSelect(hit ? hit.object.userData.partIndex : null);
+  }
+
+  // First visible hit under a screen point, ignoring the part cut away by the section.
+  pick(clientX, clientY) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.meshes.filter((m) => m.visible), false);
+    const planes = this.clipPlanes();
+    return hits.find((h) => planes.every((p) => p.distanceToPoint(h.point) >= -1e-6)) || null;
+  }
+
+  // groups: iterable of instance ids (a component or a whole sub-assembly), or null
+  select(groups) {
+    this.selected = groups ? new Set(groups) : null;
+    if (this.selected && !this.selected.size) this.selected = null;
+    this.applyLook();
+  }
+
+  // Part indices -> their instance groups
+  selectParts(indices) {
+    this.select(indices ? indices.map((i) => this.meshes[i]?.userData.group).filter((g) => g !== undefined) : null);
+  }
+
+  isolateSelected() {
+    if (!this.selected) return;
+    for (const m of this.meshes) m.visible = this.selected.has(m.userData.group);
+    this.updateShadow();
+    this.fit();
+  }
+
+  showAll() {
+    for (const m of this.meshes) m.visible = true;
+    this.updateShadow();
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ exploded view
+
+  prepareExplode() {
+    const centers = new Map();
+    for (const m of this.meshes) {
+      const g = m.userData.group;
+      if (!centers.has(g)) centers.set(g, new THREE.Box3());
+      centers.get(g).union(m.geometry.boundingBox);
+    }
+    const c = this.modelBox.getCenter(new THREE.Vector3());
+    this.explodeDir = new Map();
+    for (const [g, b] of centers) this.explodeDir.set(g, b.getCenter(new THREE.Vector3()).sub(c));
+    this.explodeGroups = centers.size;
+  }
+
+  setExplode(t) {
+    this.explodeT = t;
+    for (const m of this.meshes) m.position.copy(this.explodeDir.get(m.userData.group)).multiplyScalar(t * 1.2);
+    this.root.updateMatrixWorld(true);
+    this.clearMeasures();
+    this.updateShadow();
+    if (this.standardView) this.setView(this.view); // keep the whole assembly in frame while it opens up
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ section
+
+  // axis: 'x' | 'y' | 'z' (model axes) or null; t: 0..1 across the model; flip: keep the other side
+  setSection(axis, t = this.section.t, flip = this.section.flip) {
+    this.section = { axis, t, flip };
+    this.applySection();
+  }
+
+  clipPlanes() {
+    if (!this.section.axis || !this.modelBox) return [];
+    const k = { x: 0, y: 1, z: 2 }[this.section.axis];
+    const n = new THREE.Vector3().setComponent(k, this.section.flip ? 1 : -1);
+    const lo = this.modelBox.min.getComponent(k), hi = this.modelBox.max.getComponent(k);
+    const pos = lo + (hi - lo) * this.section.t;
+    const plane = new THREE.Plane(n, this.section.flip ? -pos : pos); // keeps n·p + d >= 0
+    this.root.updateMatrixWorld(true);
+    return [plane.applyMatrix4(this.root.matrixWorld)];
+  }
+
+  applySection() {
+    const planes = this.clipPlanes();
+    const on = planes.length > 0;
+    for (const m of this.meshes) {
+      m.material.clippingPlanes = planes;
+      m.material.side = on ? THREE.FrontSide : THREE.DoubleSide; // the cap draws the inside
+      m.material.needsUpdate = true;
+      m.userData.cap.material.clippingPlanes = planes;
+      m.userData.cap.visible = on;
+      if (m.userData.edges) m.userData.edges.material.clippingPlanes = planes;
+    }
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ measurements
+
+  setMeasureMode(mode) {
+    this.measureMode = mode;
+    this.clearPending();
+    if (this.onMeasure) this.onMeasure(this.measureHint());
+  }
+
+  measureHint() {
+    const need = { distance: 2, angle: 2, diameter: 3 }[this.measureMode] || 0;
+    const what = { distance: 'Tap two points', angle: 'Tap two faces', diameter: 'Tap three points on the edge of a hole' }[this.measureMode] || '';
+    return this.pending.length ? `${what} (${this.pending.length}/${need})` : what;
+  }
+
+  // Hit point, snapped to the nearest triangle corner when it is close on screen.
+  // Corners and rims sit on the silhouette, where a ray easily misses by a hair: if nothing is hit,
+  // look around the finger (rings of 4 and 9 px) and keep a hit only if it snaps to a vertex.
+  measurePoint(clientX, clientY) {
+    let q = this.measurePointAt(clientX, clientY, clientX, clientY);
+    for (const rad of [4, 9]) {
+      for (let k = 0; !q && k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        const s = this.measurePointAt(clientX + Math.cos(a) * rad, clientY + Math.sin(a) * rad, clientX, clientY);
+        if (s && s.snapped) q = s;
+      }
+    }
+    return q;
+  }
+
+  // (x, y): where the ray goes; (tx, ty): the actual tap, used for snapping
+  measurePointAt(x, y, tx, ty) {
+    const clientX = tx, clientY = ty;
+    const hit = this.pick(x, y);
+    if (!hit) return null;
+    const m = hit.object, pos = m.geometry.getAttribute('position');
+    const r = this.renderer.domElement.getBoundingClientRect();
+    let best = null, bestD = SNAP_PX;
+    for (const vi of [hit.face.a, hit.face.b, hit.face.c]) {
+      const w = new THREE.Vector3().fromBufferAttribute(pos, vi).applyMatrix4(m.matrixWorld);
+      const s = w.clone().project(this.camera);
+      const d = Math.hypot((s.x + 1) / 2 * r.width + r.left - clientX, (1 - s.y) / 2 * r.height + r.top - clientY);
+      if (d < bestD) { bestD = d; best = w; }
+    }
+    const normal = hit.face.normal.clone().transformDirection(m.matrixWorld);
+    if (normal.dot(this.raycaster.ray.direction) > 0) normal.negate(); // towards the viewer
+    return { p: best || hit.point.clone(), n: normal, snapped: !!best };
+  }
+
+  measureTap(clientX, clientY) {
+    const q = this.measurePoint(clientX, clientY);
+    if (!q) return;
+    this.pending.push(q);
+    this.pending.objects = this.pending.objects || [];
+    const dot = this.marker(q.p);
+    this.pending.objects.push(dot);
+    const need = { distance: 2, angle: 2, diameter: 3 }[this.measureMode];
+    if (this.pending.length >= need) {
+      const res = this.completeMeasure(this.pending);
+      this.measures.push(res);
+      this.pending = [];
+      if (this.onMeasure) this.onMeasure(res.text);
+    } else if (this.onMeasure) {
+      this.onMeasure(this.measureHint());
+    }
+    this.dirty = true;
+  }
+
+  completeMeasure(pts) {
+    const objects = pts.objects || [];
+    const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(3));
+    const toModel = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
+    let text, at, label;
+    if (this.measureMode === 'distance') {
+      const [a, b] = pts.map((x) => x.p);
+      objects.push(this.line([a, b]));
+      const d = a.distanceTo(b);
+      const dm = b.clone().applyMatrix4(toModel).sub(a.clone().applyMatrix4(toModel));
+      label = fmt(d) + ' mm';
+      text = `Distance ${fmt(d)} mm · ΔX ${fmt(dm.x)} · ΔY ${fmt(dm.y)} · ΔZ ${fmt(dm.z)}`;
+      at = a.clone().add(b).multiplyScalar(0.5);
+    } else if (this.measureMode === 'angle') {
+      const [a, b] = pts;
+      const ang = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(a.n.dot(b.n), -1, 1)));
+      objects.push(this.line([a.p, b.p], true));
+      label = ang.toFixed(1) + '°';
+      text = `Angle between the faces ${ang.toFixed(1)}° (between their normals)`;
+      at = a.p.clone().add(b.p).multiplyScalar(0.5);
+    } else {
+      const [a, b, c] = pts.map((x) => x.p);
+      const circ = circumcircle(a, b, c);
+      if (!circ) {
+        text = 'The three points are in line: tap three points spread around the hole';
+        label = '–';
+        at = b.clone();
+      } else {
+        objects.push(this.circleLine(circ));
+        label = 'Ø ' + fmt(circ.r * 2) + ' mm';
+        text = `Diameter ${fmt(circ.r * 2)} mm · radius ${fmt(circ.r)} mm`;
+        at = circ.center.clone();
+      }
+    }
+    const el = this.label(label, at);
+    return { text, objects, el, value: label };
+  }
+
+  marker(p) {
+    const g = new THREE.BufferGeometry().setFromPoints([p]);
+    const dot = new THREE.Points(g, new THREE.PointsMaterial({ color: MEASURE_COLOR, size: 10, sizeAttenuation: false, depthTest: false }));
+    dot.renderOrder = 20;
+    this.overlay.add(dot);
+    return dot;
+  }
+
+  line(points, dashed = false) {
+    const g = new THREE.BufferGeometry().setFromPoints(points);
+    const mat = dashed
+      ? new THREE.LineDashedMaterial({ color: MEASURE_COLOR, depthTest: false, dashSize: 1, gapSize: 1, scale: 1 })
+      : new THREE.LineBasicMaterial({ color: MEASURE_COLOR, depthTest: false });
+    const l = new THREE.Line(g, mat);
+    if (dashed) {
+      const len = points[0].distanceTo(points[1]) || 1;
+      mat.dashSize = len / 20; mat.gapSize = len / 30;
+      l.computeLineDistances();
+    }
+    l.renderOrder = 19;
+    this.overlay.add(l);
+    return l;
+  }
+
+  circleLine({ center, r, u, v }) {
+    const pts = [];
+    for (let i = 0; i <= 64; i++) {
+      const a = (i / 64) * Math.PI * 2;
+      pts.push(center.clone().addScaledVector(u, Math.cos(a) * r).addScaledVector(v, Math.sin(a) * r));
+    }
+    return this.line(pts);
+  }
+
+  label(text, world) {
+    const el = document.createElement('div');
+    el.className = 'vlabel';
+    el.textContent = text;
+    this.labelLayer.appendChild(el);
+    const item = { el, world };
+    this.labels.push(item);
+    this.dirty = true;
+    return item;
+  }
+
+  updateLabels() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    for (const { el, world } of this.labels) {
+      const s = world.clone().project(this.camera);
+      const off = s.z > 1;
+      el.style.display = off ? 'none' : '';
+      el.style.transform = `translate(${((s.x + 1) / 2) * w}px, ${((1 - s.y) / 2) * h}px) translate(-50%, -140%)`;
+    }
+  }
+
+  clearPending() {
+    for (const o of this.pending.objects || []) { this.overlay.remove(o); o.geometry.dispose(); o.material.dispose(); }
+    this.pending = [];
+    this.dirty = true;
+  }
+
+  clearMeasures() {
+    this.clearPending();
+    for (const m of this.measures) {
+      for (const o of m.objects) { this.overlay.remove(o); o.geometry.dispose(); o.material.dispose(); }
+      if (m.el) m.el.el.remove();
+    }
+    this.measures = [];
+    this.labels = [];
+    this.labelLayer.textContent = '';
+    if (this.measureMode && this.onMeasure) this.onMeasure(this.measureHint());
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ camera
+
+  // Fits the model in the viewport for the current (or given) view direction.
   setView(name) {
     if (name && VIEWS[name]) this.view = name;
     const d = new THREE.Vector3(...VIEWS[this.view]).normalize();
     this.fitAlong(d);
+    this.standardView = true;
     if (this.onViewChange) this.onViewChange(this.view);
+  }
+
+  // UI covering the model changed: re-frame, but only if the user hasn't moved the camera by hand.
+  setInsets(top, bottom) {
+    if (this.insets.top === top && this.insets.bottom === bottom) return;
+    this.insets = { top, bottom };
+    if (this.standardView && this.meshes.length) this.setView(this.view);
   }
 
   fit() {
@@ -208,7 +637,6 @@ export class Viewer {
         corners.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z));
       }
     }
-    // centre on the projected box
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of corners) {
       const q = p.clone().sub(center);
@@ -220,13 +648,19 @@ export class Viewer {
       .addScaledVector(camUp, (minY + maxY) / 2);
     const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const tanH = tanV * this.camera.aspect;
+    // UI floating over the model (tool cards on top, view bar at the bottom): fit in the free band
+    const h = this.container.clientHeight || 1;
+    const free = Math.max(0.3, (h - this.insets.top - this.insets.bottom) / h);
+    const tanVfree = tanV * free;
     let dist = 0;
     for (const p of corners) {
       const q = p.clone().sub(target);
       const x = Math.abs(q.dot(right)), y = Math.abs(q.dot(camUp)), z = q.dot(dir);
-      dist = Math.max(dist, z + x / tanH, z + y / tanV);
+      dist = Math.max(dist, z + x / tanH, z + y / tanVfree);
     }
     dist *= 1.06;
+    // move the model to the middle of the free band (target up = model down on screen)
+    target.addScaledVector(camUp, ((this.insets.top - this.insets.bottom) / h) * tanV * dist);
     const radius = b.getSize(new THREE.Vector3()).length() / 2 || 1;
     this.camera.near = Math.max(radius / 1000, 1e-5);
     this.camera.far = dist + radius * 60;
@@ -254,9 +688,69 @@ export class Viewer {
     return pts;
   }
 
+  // Camera state for view links (world coordinates; the up axis is part of it).
+  getViewState() {
+    const r = (v) => v.toArray().map((x) => +x.toPrecision(6));
+    return { up: this.upAxis, pos: r(this.camera.position), target: r(this.controls.target) };
+  }
+
+  setViewState(s) {
+    if (!s || !Array.isArray(s.pos) || !Array.isArray(s.target)) return;
+    if (s.up && s.up !== this.upAxis) {
+      this.upAxis = s.up;
+      this.root.rotation.x = s.up === 'Z' ? -Math.PI / 2 : 0;
+      this.root.updateMatrixWorld(true);
+      this.applySection();
+      this.updateShadow();
+    }
+    this.camera.position.fromArray(s.pos);
+    this.controls.target.fromArray(s.target);
+    this.standardView = false;
+    const radius = this.box().getSize(new THREE.Vector3()).length() / 2 || 1;
+    this.camera.near = Math.max(radius / 1000, 1e-5);
+    this.camera.far = this.camera.position.distanceTo(this.controls.target) + radius * 60;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    if (this.onViewChange) this.onViewChange(null);
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ output
+
   screenshot() {
     this.renderer.render(this.scene, this.camera);
     return new Promise((res) => this.renderer.domElement.toBlob(res, 'image/png'));
+  }
+
+  // USDZ for AR Quick Look: metres, Y up, standing on the floor, centred. Visible parts, current explode.
+  async exportUSDZ() {
+    const { USDZExporter } = await import('three/addons/exporters/USDZExporter.js');
+    const scene = new THREE.Scene();
+    const model = new THREE.Group();
+    model.rotation.x = this.root.rotation.x;
+    model.scale.setScalar(0.001);
+    for (const m of this.meshes) {
+      if (!m.visible) continue;
+      const c = m.material.color;
+      const mesh = new THREE.Mesh(m.geometry, new THREE.MeshStandardMaterial({
+        color: m.userData.vertexColors ? new THREE.Color(0xd0d0d0) : c.clone(),
+        metalness: m.material.metalness, roughness: m.material.roughness, side: THREE.DoubleSide,
+      }));
+      mesh.position.copy(m.position);
+      model.add(mesh);
+    }
+    scene.add(model);
+    scene.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(model);
+    const c = b.getCenter(new THREE.Vector3());
+    model.position.set(-c.x, -b.min.y, -c.z);
+    scene.updateMatrixWorld(true);
+    const data = await new USDZExporter().parseAsync(scene, {
+      quickLookCompatible: true,
+      ar: { anchoring: { type: 'plane' }, planeAnchoring: { alignment: 'horizontal' } },
+    });
+    for (const o of model.children) o.material.dispose();
+    return new Blob([data], { type: 'model/vnd.usdz+zip' });
   }
 
   dimensions() {
@@ -265,4 +759,20 @@ export class Viewer {
     for (const m of this.meshes) if (m.visible) b.union(m.geometry.boundingBox);
     return b.isEmpty() ? null : b.getSize(new THREE.Vector3());
   }
+}
+
+// Circle through three points in 3D: centre, radius and an orthonormal basis (u, v) of its plane.
+function circumcircle(a, b, c) {
+  const ab = b.clone().sub(a), ac = c.clone().sub(a);
+  const n = new THREE.Vector3().crossVectors(ab, ac);
+  const n2 = n.lengthSq();
+  if (n2 < 1e-12 * ab.lengthSq() * ac.lengthSq()) return null;
+  const t1 = new THREE.Vector3().crossVectors(n, ab).multiplyScalar(ac.lengthSq());
+  const t2 = new THREE.Vector3().crossVectors(ac, n).multiplyScalar(ab.lengthSq());
+  const off = t1.add(t2).divideScalar(2 * n2);
+  const center = a.clone().add(off);
+  const r = off.length();
+  const u = a.clone().sub(center).normalize();
+  const v = new THREE.Vector3().crossVectors(n.normalize(), u).normalize();
+  return { center, r, u, v };
 }

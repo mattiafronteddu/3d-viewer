@@ -1,80 +1,86 @@
-# 3D Viewer: stato del lavoro (19/12/2026)
+# 3D Viewer: stato del lavoro (20/12/2026)
 
-PWA per iPhone che apre file 3D in anteprima e li converte tra formati. Gira tutta sul telefono, senza server.
-Non Ã¨ un'app nativa perchÃ© si sviluppa da Windows, senza Mac: si installa da Safari con "Aggiungi a Home".
+PWA per iPhone che apre file 3D in anteprima, li misura e li converte tra formati. Gira tutta sul telefono, senza server.
+Non è un'app nativa perché si sviluppa da Windows, senza Mac: si installa da Safari con "Aggiungi a Home".
 
-> **19/12/2026 â€“ ricostruzione.** Il PC originale si Ã¨ spento durante la copia: di questa cartella erano
-> rimasti solo `package.json`, `app/sw.js`, `app/manifest.webmanifest` e questo file. Tutto il resto
-> (`app/index.html`, `style.css`, `app/js/*`, `tools/*`) Ã¨ stato **riscritto da zero** seguendo questa
-> descrizione, con gli stessi nomi e la stessa architettura. Validato su file sintetici, su 17 STEP pubblici NIST
-> e su un export NX reale; i file `genie_robot-devel/step_export` non sono accessibili.
+**Online:** https://mattiafronteddu.github.io/3d-viewer/ — repository `mattiafronteddu/3d-viewer` (pubblico).
+A ogni push su `main` il workflow `.github/workflows/pages.yml` fa build + `npm test` e pubblica `app/`; se un test fallisce resta online la versione precedente.
+
+> **19/12/2026 – ricostruzione.** Il PC originale si è spento durante la copia: di questa cartella erano
+> rimasti solo `package.json`, `app/sw.js`, `app/manifest.webmanifest` e questo file. Tutto il resto è stato
+> **riscritto da zero** con gli stessi nomi e la stessa architettura. I file `genie_robot-devel/step_export`
+> non sono accessibili.
 >
-> **Attenzione Dropbox:** alle 23:30 circa Dropbox ha riportato alcuni file **originali del vecchio PC**
-> (`step-worker.js`, `occt-worker.js`, due icone), sovrascrivendo quelli nuovi e creando "copie in conflitto".
-> Gli originali hanno API diverse e non funzionano con il codice ricostruito: sono stati eliminati e i file
-> nuovi ripristinati. Se compaiono altre "Copia in conflitto", **non usare i file con data precedente alle
-> 22:40 del 19/12**: sono del vecchio PC. Ora il codice Ã¨ in git: in caso di dubbio fa fede l'ultimo commit.
+> **Attenzione Dropbox:** il 19/12 Dropbox ha riportato alcuni file originali del vecchio PC sovrascrivendo
+> quelli nuovi ("Copia in conflitto"). Sono stati eliminati. Se ricompaiono, **fa fede l'ultimo commit git**.
+> Meglio ancora: spostare il progetto fuori da Dropbox (la cartella `.git` dentro Dropbox può corrompersi).
+>
+> **Attenzione PowerShell 5.1:** `Get-Content`/`Set-Content` senza `-Encoding UTF8` rovinano le lettere accentate
+> (è successo a questo file il 20/12, corretto). Per i messaggi di commit con virgolette usare `git commit -F file`.
 
-## Ripartire su un altro PC
-Copia la cartella **senza** `node_modules/` e `test-out/`, poi:
+## Comandi
 ```
 npm install        # three, occt-import-js, puppeteer-core (solo per i test)
 npm run build      # copia le librerie in app/vendor e genera le icone in app/icons
-npm test           # test dei writer (riletti con OpenCascade) + test del lettore STEP tessellato
+npm test           # writer (STEP riletto con OpenCascade, GLB riletto con GLTFLoader, 3MF), lettore STEP tessellato
 npm start          # server su http://localhost:8080, con l'indirizzo per aprirla dall'iPhone sulla stessa Wi-Fi
-node tools/e2e.mjs [file...]       # Chrome/Edge headless con viewport iPhone; screenshot in test-out/
+npm run e2e        # e2e.mjs + e2e-features.mjs in Chrome/Edge headless con viewport iPhone; screenshot in test-out/
+node tools/e2e.mjs [file...]       # apertura + export STEP di file qualsiasi
 node tools/test-tess.mjs [file...] # statistiche del lettore tessellato su file veri
 ```
-Senza argomenti `e2e.mjs` genera da sÃ© i file di prova (STL, OBJ, PLY, STEP B-rep, STEP tessellato) e per ognuno prova anche l'export STEP dall'interfaccia.
+`e2e-features.mjs` va lanciato dopo `npm test` (usa `test-out/test.glb` e `test.3mf`).
+
+## Funzioni
+- **Apertura:** pulsante Open (se ci sono file recenti apre la lista, altrimenti il selettore), drag & drop su desktop, "Apri con" per l'app installata da Chrome/Edge su desktop (`file_handlers` + `launchQueue`; **su iOS non esiste**). I `.prt` e gli altri formati CAD nativi danno un messaggio che chiede di esportare in STEP.
+- **File recenti** (`recent.js`): IndexedDB, max 10 file / 300 MB, solo file ≤ 150 MB; restano sul dispositivo.
+- **Barra delle viste** sempre visibile (Iso / Front / Back / Left / Right / Top / Bottom). Le viste standard inquadrano il modello nello spazio libero tra le schede in alto e la barra in basso (`viewer.setInsets`).
+- **Parts:** albero dell'assieme dai percorsi delle parti (occhio = mostra/nascondi il ramo, tocco sul nome = seleziona), cursore **Explode**, dettagli del file.
+- **Selezione:** tocco sul modello → chip in alto con nome, **Isolate** / Show all.
+- **Display:** aspetto CAD / Metal / Plastic (riflessi da RoomEnvironment, tone mapping Neutral), ombra morbida, bordi, wireframe, asse verticale Z/Y, screenshot PNG.
+- **Measure:** distanza (con ΔX ΔY ΔZ nelle coordinate del file), angolo tra due facce (tra le normali), diametro da tre punti sul bordo di un foro. Aggancio al vertice entro 16 px; se il tocco sfiora il bordo del modello cerca la superficie in un anello di 4–9 px.
+- **Section:** piano X/Y/Z con cursore e Flip; il taglio è "tappato" (facce interne disegnate piatte con il colore della parte scurito).
+- **AR** (solo dove `rel="ar"` è supportato, cioè Safari iOS/iPadOS): pulsante in alto, genera un USDZ (metri, Y su, appoggiato al pavimento) e apre AR Quick Look. **Non provato su un iPhone vero.**
+- **Save / Share** (pulsante in alto a destra): file originale (condiviso subito) oppure conversione in STEP, STL bin/ASCII, OBJ, PLY, **GLB**, **3MF**, **USDZ**; le parti nascoste sono escluse. "Share a link to this view": link con nome del file + camera (il file non viene caricato da nessuna parte); chi lo apre vede la vista se ha lo stesso file tra i recenti, altrimenti un messaggio.
 
 ## Formati
 | Formato | Lettura | Scrittura |
 |---|---|---|
-| STEP B-rep (AP203/214/242) | OpenCascade WASM (`occt-import-js`) | â€“ |
-| STEP tessellato AP242 (NX, OCC) | lettore JS scritto da noi (`step-tess.js`) | â€“ |
-| STEP da mesh | â€“ | `writers.js` â†’ AP214, ADVANCED_FACE/PLANE per triangolo; mesh chiusa = solido, aperta = superficie; colori |
-| IGES, BREP | OpenCascade WASM | â€“ |
+| STEP B-rep (AP203/214/242) | OpenCascade WASM (`occt-import-js`) | – |
+| STEP tessellato AP242 (NX, OCC) | lettore JS (`step-tess.js`) | – |
+| STEP da mesh | – | `writers.js` → AP214, ADVANCED_FACE/PLANE per triangolo; mesh chiusa = solido, aperta = superficie; colori |
+| IGES, BREP | OpenCascade WASM | – |
 | STL, OBJ, PLY | loader di three.js | STL bin/ASCII, OBJ, PLY bin (con colori) |
+| glTF / GLB | GLTFLoader (solo .glb o .gltf con dati incorporati) | `writeGLB`: metri, Y su, nomi e colori |
+| 3MF | 3MFLoader | `write3MF`: zip (deflate con CompressionStream), mm, vertici saldati, colori |
+| USDZ | – | USDZExporter di three.js (per AR Quick Look) |
 
 ## File
-- `app/index.html`, `app/style.css`: interfaccia mobile **in inglese** (in alto a destra il pulsante di condivisione apre "Save / Share": prima opzione il file originale, condiviso subito; poi i formati di conversione. Barra in basso Info / Display / Fit con pannelli a scorrimento; sopra, sempre visibile, la barra delle viste Iso / Front / Back / Left / Right / Top / Bottom, con la vista attiva evidenziata finchÃ© non si ruota a mano). Importmap per `three` e `three/addons/`
-- `app/js/main.js`: logica UI. Il salvataggio passa da un secondo tasto "Salva / Condividi", perchÃ© iOS vuole un tap fresco per `navigator.share`. `body[data-state]` (empty/loading/loaded) e `window.__app` servono a `e2e.mjs`
-- `app/js/viewer.js`: three.js (orbit/pinch, viste standard, bordi, wireframe, asse Z/Y, screenshot PNG; niente griglia). Il fit usa un campione dei vertici reali (non gli spigoli del box)
-- `app/js/readers.js`: sceglie il lettore. Per gli STEP, `step-worker.js` controlla prima se il file Ã¨ tessellato (lo legge in JS) o B-rep (rimanda il buffer, che va a `occt-worker.js`)
-- `app/js/step-tess.js`: parser STEP per TRIANGULATED_FACE / COMPLEX_TRIANGULATED_FACE / *_SURFACE_SET, con colori, nomi prodotto, trasformazioni d'assieme (NAUO + ITEM_DEFINED_TRANSFORMATION) e MAPPED_ITEM. Indicizza il file una volta sola (offset per id) e analizza le entitÃ  solo quando servono
-- `app/js/writers.js`: writer puri, senza three.js; usati in Node per i test e nell'app dentro `export-worker.js`
-- **Assiemi misti**: `step-tess.js` segna i prodotti con B-rep (MANIFOLD_SOLID_BREP ecc.). Se alcuni prodotti sono solo B-rep, `info.mixed = true`: il JS tiene solo i prodotti senza B-rep, `readers.js` passa il file anche a OpenCascade e unisce le parti (occt-import-js non legge la tessellazione, quindi niente doppioni). Se OpenCascade fallisce, restano le parti tessellate con un avviso
-- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.4.1`); se aggiungi file, aggiungili alla lista FILES. Il SW si registra solo in HTTPS (non su localhost nÃ© in HTTP sulla LAN)
-- `tools/`: vendor, icons, serve, fixtures (modelli sintetici), test-writers, test-tess, e2e
+- `app/index.html`, `app/style.css`: interfaccia mobile **in inglese**. In alto Open / nome file / AR / Share; in basso Parts / Display / Measure / Section / Fit; schede flottanti per misure, sezione e selezione.
+- `app/js/main.js`: logica UI. Dopo una conversione il salvataggio richiede un secondo tocco su "Save / Share", perché iOS vuole un tap fresco per `navigator.share`. `body[data-state]` e `window.__app` servono ai test.
+- `app/js/viewer.js`: three.js: viste, fit, aspetto, ombra, selezione (Set di gruppi), esplosione, sezione, misure, `getViewState`/`setViewState`, `exportUSDZ`.
+- `app/js/readers.js`: sceglie il lettore e assegna a ogni parte `path` e `group`. Per gli STEP, `step-worker.js` decide tra lettore JS e `occt-worker.js` (assiemi misti: entrambi).
+- `app/js/step-tess.js`: parser STEP tessellato con colori, nomi, trasformazioni d'assieme (NAUO + ITEM_DEFINED_TRANSFORMATION), MAPPED_ITEM, esclusione delle PMI tessellate, rilevamento degli assiemi misti.
+- `app/js/writers.js`: writer puri senza three.js (anche GLB, 3MF e un mini writer ZIP); usati in Node nei test e nell'app dentro `export-worker.js`.
+- `app/js/recent.js`: file recenti in IndexedDB.
+- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.5.0`); se aggiungi file (anche librerie in `vendor/`), aggiungili a FILES. Il SW si registra solo in HTTPS.
+- `tools/`: vendor, icons, serve, fixtures (modelli sintetici: box, superficie, cilindro, assieme tessellato, assieme misto), test-writers, test-tess, e2e, e2e-features.
 
 ## Convenzioni
-- "parte" = `{ name, positions: Float32Array, indices: Uint32Array|null, color: [r,g,b] sRGB|null, vertexColors: Float32Array sRGB|null }`
-- I colori nelle parti sono sempre **sRGB**. COLOUR_RGB STEP Ã¨ sRGB; OpenCascade restituisce lineare (convertito in `occt-worker.js`); i loader three.js convertono in lineare (riconvertito in `readers.js`); il viewer riconverte in lineare per three.js
-- UnitÃ : tutto in mm (lo STEP tessellato legge l'unitÃ  di lunghezza del file e scala)
+- "parte" = `{ name, positions: Float32Array, indices: Uint32Array|null, color: [r,g,b] sRGB|null, vertexColors: Float32Array sRGB|null, path: string[], group: number }`. `path` = nomi dall'assieme radice alla parte (albero); `group` = istanza (le parti con più colori della stessa istanza si selezionano ed esplodono insieme).
+- I colori nelle parti sono sempre **sRGB**. COLOUR_RGB STEP è sRGB; OpenCascade restituisce lineare (convertito in `occt-worker.js`); i loader three.js convertono in lineare (riconvertito in `readers.js`); il viewer riconverte in lineare.
+- Unità: tutto in mm, Z verso l'alto (il viewer ruota la vista se l'asse scelto è Z). glTF/USDZ in metri con Y su: conversione in lettura e scrittura.
 
 ## Risultati dei test
-Sul vecchio PC (file in genie_robot-devel/step_export, da riverificare con il codice ricostruito):
-- `G2_omnihand_dual_NX.step` (82 MB, AP242 tessellato): si apriva in 2,5 s, 884k triangoli, 344 parti con colori. Con OpenCascade WASM dava 0 triangoli dopo 175 s, per questo esiste `step-tess.js`.
-- `G2_omnihand_dual_AP242_tessellated.step`: 67 parti, 930k triangoli, stesso ingombro del file NX (c'era un bug di istanze duplicate: nel codice nuovo le rappresentazioni dei figli NAUO vengono saltate quando sono raggiunte anche via MAPPED_ITEM/SRR)
-- STL 930k triangoli â†’ STEP = 737 MB: troppo per un iPhone. Misura: circa 820 byte per triangolo.
-
-Sul PC nuovo (codice ricostruito):
-- `npm test`: tutti ok (STEP riletto da OpenCascade con stessi triangoli, ingombro, colori, 3 solidi + 1 superficie; assieme tessellato sintetico con 2 istanze ruotate, strip/fan, MAPPED_ITEM, colori per faccia)
-- STEP tessellato sintetico da 25 MB / 921k triangoli / 45 parti: 0,8 s in Node, 3,8 s nell'app in Chrome headless (software rendering); export STEP = 760 MB con conferma
-- `e2e.mjs`: STL, OBJ, PLY, STEP B-rep (OpenCascade), STEP tessellato si aprono ed esportano
-- File reale `AUTOMAT-M-018.6- Screwdriver fixing plate_v4.stp` (NX2506, AP214 B-rep, assieme con 3 parti): si apre in ~4,5 s, 4332 triangoli, nomi parti e colore 'medium steel' corretti, export STEP 3,1 MB ok
-- I `.prt` di NX (`SPLMSSTR`) non sono leggibili: l'app ora mostra un messaggio che chiede di esportarli in STEP
-- **File pubblici NIST** (https://www.nist.gov/document/nist-pmi-step-files, zip da 14 MB, uso libero): 17 STEP AP242 reali.
-  - `nist_ftc_08_asme1_ap242-e1-tg.stp` Ã¨ **tessellato reale** (273 COMPLEX_TRIANGULATED_FACE, colori per faccia): `step-tess.js` lo legge in 83 ms, 3368 triangoli, colore giusto, stesso ingombro (311,6 Ã— 222,6 Ã— 48,3) della versione B-rep `-e2.stp` letta da OpenCascade. OpenCascade WASM sul file tessellato dÃ  0 triangoli.
-  - Bug trovato e corretto: i file B-rep con **PMI tessellate** (testi e simboli delle quote: TESSELLATED_ANNOTATION_OCCURRENCE / DRAUGHTING_MODEL) venivano presi per tessellati e si vedevano solo le annotazioni. Ora i triangoli delle annotazioni sono esclusi e, se non resta geometria tessellata, il file va a OpenCascade. Coperto da `test-tess.mjs`.
-  - Gli altri 16 vanno a OpenCascade e si aprono/esportano; `nist_stc_07_asme1_ap242-e3.stp` fa andare in errore OpenCascade WASM con qualsiasi parametro (limite della libreria): l'app ora mostra un messaggio chiaro invece di `[object WebAssembly.Exception]`.
-- Assieme misto sintetico (3 componenti tessellati + 1 solo B-rep a x=200): JS 35 triangoli + OpenCascade 12 triangoli nella posizione giusta, senza doppioni; anche in `e2e.mjs`
+- `npm test`: STEP riletto da OpenCascade (triangoli, ingombro, colori, 3 solidi + 1 superficie); GLB riletto con GLTFLoader (mesh, nomi, metri/Y su, colore lineare); 3MF (pacchetto, oggetti, triangoli, vertici saldati, colore, compressione); lettore tessellato (assieme con istanze ruotate, strip/fan, MAPPED_ITEM, colori per faccia, PMI ignorate, assieme misto).
+- `e2e.mjs`: STL, OBJ, PLY, STEP B-rep, STEP tessellato, assieme misto si aprono, si condividono come originale e si esportano in STEP; barra delle viste; i tre pannelli hanno contenuto visibile.
+- `e2e-features.mjs`: albero (ASSY ×3, BLOCK ×2, STRIP), selezione da albero e da tocco, occhio, Isolate/Show all, esplosione (le parti di un'istanza si muovono insieme), **misure con tocchi veri sullo schermo** (diagonale 22,36 mm con ΔX/ΔY/ΔZ, angolo 90,0°, Ø 25,00 mm), sezione con tappo, aspetto Metal, ombra, import GLB e 3MF (ingombro esatto), export GLB/3MF riaperti nell'app, USDZ, recenti dopo un ricaricamento, link alla vista (camera ripristinata).
+- File reale `AUTOMAT-M-018.6- Screwdriver fixing plate_v4.stp` (NX2506, AP214 B-rep, 3 parti): ~4,5 s, 4332 triangoli, colore 'medium steel' corretto.
+- **File pubblici NIST** (https://www.nist.gov/document/nist-pmi-step-files, 17 STEP AP242): `nist_ftc_08_asme1_ap242-e1-tg.stp` è tessellato reale e `step-tess.js` lo legge in 83 ms con lo stesso ingombro della versione B-rep; gli altri 16 vanno a OpenCascade; `nist_stc_07` manda in errore OpenCascade WASM (limite della libreria, messaggio chiaro).
+- Vecchio PC (da riverificare): `G2_omnihand_dual_NX.step` 82 MB tessellato in 2,5 s, 884k triangoli, 344 parti. STL 930k triangoli → STEP ≈ 737 MB (~820 byte/triangolo): l'app chiede conferma sopra 300 MB.
 
 ## Da fare
-1. Pubblicazione in HTTPS su GitHub Pages, necessaria per offline e installazione completa su iPhone. Il repository git Ã¨ pronto (branch `main`, `.gitignore`, workflow `.github/workflows/pages.yml` che fa build + test e pubblica `app/`). Manca: creare il repository su GitHub con l'account dell'utente, `git remote add origin â€¦`, `git push -u origin main`, poi Settings â†’ Pages â†’ Source: GitHub Actions.
-2. Test su un iPhone vero: memoria con file grandi, file picker (l'input non ha `accept`, perchÃ© iOS altrimenti disattiva .step), share sheet.
-3. Validare su un **assieme** tessellato reale (NAUO + trasformazioni), idealmente un export AP242 tessellato da NX: finora assiemi provati solo su file sintetici.
+1. **Prova su un iPhone vero:** AR Quick Look (non verificabile in headless), memoria con file grandi, selettore file, menu di condivisione, prestazioni di misure e selezione su modelli da ~1M triangoli (il raycast è lineare sui triangoli).
+2. Validare su un **assieme** tessellato reale (idealmente un export AP242 tessellato da NX).
+3. Possibili migliorie: tappo della sezione con colore unico/tratteggio; misura punto–faccia; vista esplosa per livelli d'assieme.
 
-Fatti il 19/12: `confirm()` sopra i 300 MB stimati nell'export STEP (con `fmtBytes`); fit piÃ¹ stretto in verticale; esclusione PMI tessellate; assiemi misti tessellato + B-rep.
-
-Decisioni dell'utente il 20/12: **niente griglia**; viste scelte direttamente da una barra sempre visibile (non piÃ¹ dentro il pannello Vista, ora "Display"); **niente riduzione dei triangoli** (implementata e poi rimossa: non la vuole); **app tutta in inglese** (HANDOFF, test e commenti degli strumenti restano in italiano).
+Decisioni dell'utente: **niente griglia**; viste sempre visibili in una barra; **niente riduzione dei triangoli** (implementata e poi rimossa il 20/12: non la vuole); **app tutta in inglese** (HANDOFF, test e commenti degli strumenti restano in italiano); pulsante di condivisione in alto a destra con il file originale come prima scelta.

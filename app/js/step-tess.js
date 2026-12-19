@@ -693,10 +693,14 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
 
   const parts = [];
   let instances = 0;
-  const pushInstance = (pd, M, depth) => {
+  // path: product names from the root down to this instance (assembly tree); group: instance id
+  let groupId = 0;
+  const pushInstance = (pd, M, depth, path = []) => {
     if (depth > 64) return;
     const l = local(pd);
     const geo = mixed && l.brep ? [] : l.geo;
+    const here = [...path, pdName.get(pd)];
+    const group = groupId++;
     if (geo.length) instances++;
     for (const g of geo) {
       let pos = g.pts;
@@ -710,11 +714,11 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
           pos[i + 2] = M[8] * x + M[9] * y + M[10] * z + M[11];
         }
       }
-      parts.push({ name: pdName.get(pd), positions: pos, indices: g.idx, color: g.color });
+      parts.push({ name: pdName.get(pd), positions: pos, indices: g.idx, color: g.color, path: here, group });
     }
     for (const n of children.get(pd) || []) {
       const T = nauoT.get(n) || IDENT;
-      pushInstance(nauoInfo.get(n).child, mul(M, T), depth + 1);
+      pushInstance(nauoInfo.get(n).child, mul(M, T), depth + 1, here);
     }
   };
 
@@ -728,7 +732,7 @@ export function parseTessellatedStep(text, onProgress = () => {}) {
     const ctx = { seen: new Set(), reps: new Set(), mkey: 'I', tris: 0 };
     for (const type of TRI_TYPES) for (const id of f.ids(type)) emitItem(new Ref(id), IDENT, null, out, ctx);
     for (const g of out.values()) {
-      if (g.idx.length) parts.push({ name: 'mesh', positions: new Float32Array(g.pts), indices: new Uint32Array(g.idx), color: g.color });
+      if (g.idx.length) parts.push({ name: 'mesh', positions: new Float32Array(g.pts), indices: new Uint32Array(g.idx), color: g.color, path: ['mesh'], group: 0 });
     }
   }
 

@@ -36,20 +36,22 @@ self.onmessage = async (e) => {
         : occt.ReadStepFile(data, params);
     if (!res || !res.success) throw new Error('OpenCascade could not read the file');
 
-    // mesh index -> node name
-    const names = [];
-    const walk = (node) => {
+    // mesh index -> node name and assembly path (root first; unnamed nodes skipped)
+    const names = [], paths = [];
+    const walk = (node, path) => {
       if (!node) return;
-      for (const m of node.meshes || []) names[m] = node.name;
-      for (const c of node.children || []) walk(c);
+      const here = node.name ? [...path, node.name] : path;
+      for (const m of node.meshes || []) { names[m] = node.name; paths[m] = here; }
+      for (const c of node.children || []) walk(c, here);
     };
-    walk(res.root);
+    walk(res.root, []);
 
     const parts = [];
     res.meshes.forEach((m, i) => {
       const pos = new Float32Array(m.attributes.position.array);
       const idx = new Uint32Array(m.index.array);
       const name = names[i] || m.name || 'part ' + (i + 1);
+      const path = paths[i] && paths[i].length ? paths[i] : [name];
       const base = colorOf(m.color);
       const faces = m.brep_faces || [];
       const faceColors = new Set(faces.map((f) => keyOf(colorOf(f.color) || base)));
@@ -63,10 +65,10 @@ self.onmessage = async (e) => {
           const g = groups.get(k);
           for (let t = f.first; t <= f.last; t++) g.tris.push(t);
         }
-        for (const g of groups.values()) parts.push(subMesh(name, pos, idx, g.tris, g.col));
+        for (const g of groups.values()) parts.push({ ...subMesh(name, pos, idx, g.tris, g.col), path, group: i });
       } else {
         const col = faces.length ? colorOf(faces[0].color) || base : base;
-        parts.push({ name, positions: pos, indices: idx, color: col });
+        parts.push({ name, positions: pos, indices: idx, color: col, path, group: i });
       }
     });
     let triangles = 0;

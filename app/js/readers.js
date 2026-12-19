@@ -4,8 +4,10 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 
-export const SUPPORTED = ['step', 'stp', 'iges', 'igs', 'brep', 'brp', 'stl', 'obj', 'ply'];
+export const SUPPORTED = ['step', 'stp', 'iges', 'igs', 'brep', 'brp', 'stl', 'obj', 'ply', 'glb', 'gltf', '3mf'];
 
 const NATIVE_CAD = {
   prt: 'Siemens NX / Creo', asm: 'Creo / Solid Edge', sldprt: 'SolidWorks', sldasm: 'SolidWorks',
@@ -19,10 +21,22 @@ export function extOf(name) {
 }
 
 export async function readFile(file, onProgress = () => {}) {
+  const r = await readAny(file, onProgress);
+  // every part gets an assembly path (for the tree) and an instance group (explode / selection)
+  r.parts.forEach((p, i) => {
+    if (!p.path || !p.path.length) p.path = [p.name || 'part ' + (i + 1)];
+    if (p.group === undefined) p.group = i;
+  });
+  return r;
+}
+
+async function readAny(file, onProgress) {
   const ext = extOf(file.name);
   onProgress('Reading file…');
   const buffer = await file.arrayBuffer();
   switch (ext) {
+    case 'glb': case 'gltf': return readGLTF(buffer);
+    case '3mf': return read3MF(buffer);
     case 'step': case 'stp': return readSTEP(buffer, onProgress);
     case 'iges': case 'igs': return withFormat('IGES', await runOcct(buffer, 'iges', onProgress));
     case 'brep': case 'brp': return withFormat('BREP', await runOcct(buffer, 'brep', onProgress));
@@ -72,6 +86,7 @@ async function readSTEP(buffer, onProgress) {
     onProgress(`B-rep parts (${r.info.brepProducts.length}) with OpenCascade…`);
     try {
       const occ = await runOcct(r.buffer, 'step', onProgress);
+      for (const p of occ.parts) p.group += 1e6; // keep instance ids distinct from the JS ones
       return {
         parts: [...r.parts, ...occ.parts],
         format: 'STEP (mixed assembly: tessellated + B-rep)',
@@ -155,6 +170,78 @@ function readOBJ(buffer) {
   for (const p of parts) triangles += (p.indices ? p.indices.length : p.positions.length / 3) / 3;
   return { parts, format: 'OBJ', info: { reader: 'three.js OBJLoader', triangles, ms: Date.now() - t0 } };
 }
+
+// glTF / GLB: metres, Y up -> mm, Z up. A .gltf only works with embedded buffers (single file).
+async function readGLTF(buffer) {
+  const t0 = Date.now();
+  const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buffer, '', res, (e) => rej(new Error(
+    'Could not read the glTF file' + (e && e.message ? ': ' + e.message : '') +
+    '. A .gltf with separate .bin or texture files cannot be opened: use a .glb.'))));
+  const toMM = new THREE.Matrix4().makeRotationX(Math.PI / 2).multiply(new THREE.Matrix4().makeScale(1000, 1000, 1000));
+  const parts = sceneToParts(gltf.scene, toMM);
+  if (!parts.length) throw new Error('No mesh found in the glTF file');
+  return { parts, format: 'glTF / GLB', info: { reader: 'three.js GLTFLoader', triangles: countTris(parts), ms: Date.now() - t0 } };
+}
+
+// 3MF: millimetres (the loader applies the file unit), Z up.
+function read3MF(buffer) {
+  const t0 = Date.now();
+  const group = new ThreeMFLoader().parse(buffer);
+  const parts = sceneToParts(group, new THREE.Matrix4());
+  if (!parts.length) throw new Error('No mesh found in the 3MF file');
+  return { parts, format: '3MF', info: { reader: 'three.js 3MFLoader', triangles: countTris(parts), ms: Date.now() - t0 } };
+}
+
+// Walks a three.js scene: world transform baked into the positions, one part per mesh
+// (or per material group), material colour in sRGB, assembly path from the node names.
+function sceneToParts(root, extra) {
+  root.updateMatrixWorld(true);
+  const parts = [];
+  let group = 0;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry.getAttribute('position')) return;
+    const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(extra, o.matrixWorld));
+    const path = [];
+    for (let n = o; n && n !== root; n = n.parent) if (n.name) path.unshift(n.name);
+    const name = o.name || path[path.length - 1] || 'mesh';
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const colorOf = (m) => {
+      if (!m || !m.color || (m.vertexColors && g.getAttribute('color'))) return null;
+      const c = m.color.getRGB({}, THREE.SRGBColorSpace);
+      return [c.r, c.g, c.b];
+    };
+    const id = group++;
+    if (Array.isArray(o.material) && g.groups.length > 1) {
+      for (const gr of g.groups) {
+        const sub = subGeometry(g, gr.start, gr.count);
+        parts.push({ ...geometryToPart(sub, name, colorOf(mats[gr.materialIndex])), path: path.length ? path : [name], group: id });
+      }
+    } else {
+      parts.push({ ...geometryToPart(g, name, colorOf(mats[0])), path: path.length ? path : [name], group: id });
+    }
+  });
+  return parts;
+}
+
+// Vertices [start, start+count) of the index (or of the positions when not indexed), as a new geometry.
+function subGeometry(g, start, count) {
+  const out = new THREE.BufferGeometry();
+  const src = g.index ? g.index.array : null;
+  const n = Math.min(count, (src ? src.length : g.getAttribute('position').count) - start);
+  for (const key of ['position', 'color']) {
+    const a = g.getAttribute(key);
+    if (!a) continue;
+    const arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const v = src ? src[start + i] : start + i;
+      arr[i * 3] = a.getX(v); arr[i * 3 + 1] = a.getY(v); arr[i * 3 + 2] = a.getZ(v);
+    }
+    out.setAttribute(key, new THREE.BufferAttribute(arr, 3));
+  }
+  return out;
+}
+
+const countTris = (parts) => parts.reduce((s, p) => s + (p.indices ? p.indices.length : p.positions.length / 3) / 3, 0);
 
 function info(part, t0, reader) {
   const triangles = (part.indices ? part.indices.length : part.positions.length / 3) / 3;

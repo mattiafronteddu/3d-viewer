@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>3D Viewer</title>
-  <meta name="description" content="Preview and convert 3D files: STEP, IGES, STL, OBJ, PLY">
+  <meta name="description" content="Preview, measure and convert 3D files: STEP, IGES, STL, OBJ, PLY, glTF, 3MF">
   <meta name="theme-color" content="#161b22">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -30,12 +30,50 @@
       <span>Open</span>
     </button>
     <div id="fileTitle" class="file-title">No file</div>
+    <button id="btnAR" class="tb-btn icon-only needs-file" aria-label="View in AR" hidden disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>
+      <span class="ar-tag">AR</span>
+    </button>
     <button id="btnShare" class="tb-btn icon-only needs-file" data-tab="convert" aria-label="Save, share or convert" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>
     </button>
   </header>
 
   <main id="viewport"></main>
+
+  <!-- floating cards over the model -->
+  <div id="selChip" class="card chip" hidden>
+    <span id="selName" class="sel-name"></span>
+    <button id="btnIsolate">Isolate</button>
+    <button id="btnShowAll" hidden>Show all</button>
+    <button id="btnDeselect" class="x" aria-label="Clear selection">×</button>
+  </div>
+
+  <div id="measureCard" class="card tool" hidden>
+    <div class="seg3" role="radiogroup" aria-label="Measure">
+      <button data-measure="distance" class="on">Distance</button>
+      <button data-measure="angle">Angle</button>
+      <button data-measure="diameter">Diameter</button>
+    </div>
+    <div id="measureOut" class="readout">Tap two points</div>
+    <div class="tool-actions">
+      <button id="btnMeasureClear">Clear</button>
+      <button id="btnMeasureDone" class="primary">Done</button>
+    </div>
+  </div>
+
+  <div id="sectionCard" class="card tool" hidden>
+    <div class="seg3" role="radiogroup" aria-label="Section plane">
+      <button data-axis="x">X</button>
+      <button data-axis="y">Y</button>
+      <button data-axis="z" class="on">Z</button>
+    </div>
+    <input id="sectionPos" type="range" min="0" max="1000" value="500" aria-label="Section position">
+    <div class="tool-actions">
+      <button id="btnSectionFlip">Flip</button>
+      <button id="btnSectionDone" class="primary">Done</button>
+    </div>
+  </div>
 
   <nav id="viewbar" aria-label="Views">
     <button data-view="iso">Iso</button>
@@ -54,9 +92,13 @@
         <path d="M8 19l24 13 24-13M32 32v26" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
       </svg>
       <h1>3D Viewer</h1>
-      <p>Preview and convert 3D files, right on your phone.</p>
+      <p>Preview, measure and convert 3D files, right on your phone.</p>
       <button id="btnOpenBig" class="primary">Open a file</button>
-      <p class="formats">STEP · IGES · BREP · STL · OBJ · PLY</p>
+      <p class="formats">STEP · IGES · BREP · STL · OBJ · PLY · glTF · 3MF</p>
+      <div id="emptyRecent" class="recent-box" hidden>
+        <h3>Recent</h3>
+        <ul class="recent-list"></ul>
+      </div>
     </div>
   </section>
 
@@ -68,15 +110,36 @@
   <div id="sheet" class="sheet" hidden>
     <div class="sheet-handle"></div>
 
+    <div class="panel" data-panel="open">
+      <h2>Open</h2>
+      <button id="btnBrowse" class="primary wide">Browse files…</button>
+      <h3>Recent</h3>
+      <ul id="openRecent" class="recent-list"></ul>
+      <p class="muted small">Recent files are kept only on this device.</p>
+    </div>
+
     <div class="panel" data-panel="info">
-      <h2>Info</h2>
-      <dl id="infoList" class="kv"></dl>
-      <h3>Parts <span id="partCount" class="muted"></span></h3>
-      <ul id="partList" class="parts"></ul>
+      <h2>Parts <span id="partCount" class="muted"></span></h2>
+      <div id="explodeRow" class="slider-row">
+        <span>Explode</span>
+        <input id="explode" type="range" min="0" max="100" value="0" aria-label="Exploded view">
+      </div>
+      <ul id="partTree" class="tree"></ul>
+      <details class="details">
+        <summary>File details</summary>
+        <dl id="infoList" class="kv"></dl>
+      </details>
     </div>
 
     <div class="panel" data-panel="display">
       <h2>Display</h2>
+      <div class="seg" role="radiogroup" aria-label="Look">
+        <span>Look</span>
+        <button data-look="cad" class="on">CAD</button>
+        <button data-look="metal">Metal</button>
+        <button data-look="plastic">Plastic</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="optShadow" checked><span>Shadow</span></label>
       <label class="toggle"><input type="checkbox" id="optEdges"><span>Edges</span></label>
       <label class="toggle"><input type="checkbox" id="optWire"><span>Wireframe</span></label>
       <div class="seg" role="radiogroup" aria-label="Up axis">
@@ -92,6 +155,7 @@
       <div id="fmtList" class="fmt-list"></div>
       <p id="convNote" class="muted small"></p>
       <button id="btnExport" class="primary wide">Save / Share</button>
+      <button id="btnViewLink" class="wide">Share a link to this view</button>
     </div>
 
     <div id="savebar" class="savebar" hidden>
@@ -105,12 +169,20 @@
 
   <nav id="bottombar">
     <button data-tab="info" class="needs-file" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
-      <span>Info</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M8 12h12M12 18h8"/><circle cx="4.5" cy="12" r="0.6"/><circle cx="8.5" cy="18" r="0.6"/></svg>
+      <span>Parts</span>
     </button>
     <button data-tab="display" class="needs-file" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
       <span>Display</span>
+    </button>
+    <button data-tool="measure" class="needs-file" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17 17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg>
+      <span>Measure</span>
+    </button>
+    <button data-tool="section" class="needs-file" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M3 13h18" stroke-dasharray="2 2"/></svg>
+      <span>Section</span>
     </button>
     <button id="btnFit" class="needs-file" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>

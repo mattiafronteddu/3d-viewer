@@ -1,10 +1,13 @@
 # 3D Viewer
 
-Web app (PWA) per iPhone che apre file 3D in anteprima e li converte tra formati.
+Web app (PWA) per iPhone che apre file 3D in anteprima, li misura e li converte tra formati.
 Gira tutta nel browser del telefono, senza server: si installa da Safari con "Aggiungi a Home".
 
-- **Apre:** STEP (B-rep e tessellato AP242), IGES, BREP, STL, OBJ, PLY
-- **Esporta:** STEP AP214 (da mesh, con colori), STL binario/ASCII, OBJ, PLY
+**App:** https://mattiafronteddu.github.io/3d-viewer/
+
+- **Apre:** STEP (B-rep e tessellato AP242), IGES, BREP, STL, OBJ, PLY, glTF/GLB, 3MF
+- **Esporta:** STEP AP214 (da mesh, con colori), STL binario/ASCII, OBJ, PLY, GLB, 3MF, USDZ
+- **Strumenti:** albero dell'assieme, selezione e isolamento, vista esplosa, sezione, misure (distanza, angolo, diametro), AR su iPhone, file recenti, link alla vista
 
 ## Sviluppo
 

@@ -1,7 +1,7 @@
 {
   "name": "3D Viewer",
   "short_name": "3D Viewer",
-  "description": "Preview and convert 3D files: STEP, IGES, STL, OBJ, PLY",
+  "description": "Preview, measure and convert 3D files: STEP, IGES, STL, OBJ, PLY, glTF, 3MF",
   "lang": "en",
   "start_url": "./",
   "scope": "./",
@@ -13,5 +13,22 @@
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "model/step": [".step", ".stp"],
+        "model/iges": [".igs", ".iges"],
+        "model/stl": [".stl"],
+        "model/obj": [".obj"],
+        "application/x-ply": [".ply"],
+        "model/gltf-binary": [".glb"],
+        "model/gltf+json": [".gltf"],
+        "model/3mf": [".3mf"],
+        "application/octet-stream": [".brep", ".brp"]
+      },
+      "launch_type": "single-client"
+    }
   ]
 }

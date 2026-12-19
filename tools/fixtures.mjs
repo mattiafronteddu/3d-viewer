@@ -33,6 +33,24 @@ export function makeGridSurface(name, n, size, z = 0, color = null) {
   return { name, positions: new Float32Array(P), indices: new Uint32Array(I), color };
 }
 
+// Closed cylinder on the XY plane, axis Z, centred at (cx, cy): seg vertices per rim (exact circle points).
+export function makeCylinder(name, [cx, cy], r, h, seg, color = null) {
+  const P = [], I = [];
+  for (const z of [0, h]) for (let i = 0; i < seg; i++) {
+    const a = (i / seg) * 2 * Math.PI;
+    P.push(cx + r * Math.cos(a), cy + r * Math.sin(a), z);
+  }
+  const bot = P.length / 3; P.push(cx, cy, 0);
+  const top = P.length / 3; P.push(cx, cy, h);
+  for (let i = 0; i < seg; i++) {
+    const j = (i + 1) % seg;
+    I.push(i, j, seg + j, i, seg + j, seg + i); // side, outward
+    I.push(bot, j, i); // bottom, facing -Z
+    I.push(top, seg + i, seg + j); // top, facing +Z
+  }
+  return { name, positions: new Float32Array(P), indices: new Uint32Array(I), color };
+}
+
 // AP242 tessellated assembly:
 //  ASSY
 //   ├─ BLOCK (identity)            TESSELLATED_SOLID, 12 triangles, red; one face blue (2 tris)

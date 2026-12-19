@@ -1,23 +1,28 @@
-// UI logic. Saving goes through a second "Save / Share" tap, because iOS only allows
+// UI logic. Saving goes through a second "Save / Share" tap after a conversion, because iOS only allows
 // navigator.share() inside a fresh user gesture (not after an async conversion).
 import { Viewer } from './viewer.js';
 import { readFile, extOf } from './readers.js';
 import { FORMATS, countTriangles, estimateSTEPBytes, fmtBytes } from './writers.js';
+import { listRecent, addRecent, getRecent, removeRecent } from './recent.js';
 
 const STEP_WARN_BYTES = 300 * 1024 * 1024;
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+const nf = new Intl.NumberFormat('en-US');
 
 const viewer = new Viewer($('#viewport'));
-const state = { parts: [], file: null, format: '', info: null, pending: null, exportFmt: 'original' };
+const state = { parts: [], file: null, format: '', info: null, pending: null, exportFmt: 'original', tool: null, pendingView: null };
 
 // ---------------------------------------------------------------- open
 
 const input = $('#fileInput');
 // no `accept` attribute: iOS would grey out .step/.stp files otherwise
-$('#btnOpen').addEventListener('click', () => input.click());
+$('#btnOpen').addEventListener('click', async () => {
+  if ((await listRecent()).length) openSheet('open'); else input.click();
+});
 $('#btnOpenBig').addEventListener('click', () => input.click());
+$('#btnBrowse').addEventListener('click', () => input.click());
 input.addEventListener('change', () => {
   const f = input.files && input.files[0];
   input.value = '';
@@ -32,8 +37,16 @@ window.addEventListener('drop', (e) => {
   if (f) openFile(f);
 });
 
+// "Open with" from the operating system (installed app on desktop Chrome/Edge; not available on iOS)
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    if (params.files && params.files.length) openFile(await params.files[0].getFile());
+  });
+}
+
 async function openFile(file) {
   closeSheet();
+  setTool(null);
   hideSave();
   setBusy('Reading file…');
   document.body.dataset.state = 'loading';
@@ -47,16 +60,29 @@ async function openFile(file) {
     state.file = file;
     state.format = res.format;
     state.info = { ...res.info, totalMs: Math.round(performance.now() - t0) };
+    state.exportFmt = 'original';
     viewer.setParts(res.parts);
     $('#optEdges').checked = viewer.showEdges;
+    $('#explode').value = 0;
     $('#fileTitle').textContent = file.name;
-    state.exportFmt = 'original';
     $$('.needs-file').forEach((b) => { b.disabled = false; });
     document.body.dataset.state = 'loaded';
+    updateInsets(); // the view bar is visible now
     document.querySelectorAll('.toast').forEach((t) => t.remove()); // stale error from a previous file
     if (res.warning) toast('Warning: ' + res.warning);
-    fillInfo();
+    state.isolated = false;
+    $('#btnShowAll').hidden = true;
+    $('#btnIsolate').hidden = false;
+    $('#partTree').innerHTML = ''; // the old tree points at the previous file's parts
+    showSelection(null);
+    fillParts();
     fillFormats();
+    if (state.pendingView && state.pendingView.f === file.name) {
+      viewer.setViewState(state.pendingView);
+      state.pendingView = null;
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+    addRecent(file).then(renderRecent);
   } catch (err) {
     console.error(err);
     document.body.dataset.state = state.parts.length ? 'loaded' : 'empty';
@@ -67,6 +93,44 @@ async function openFile(file) {
   }
 }
 
+// ---------------------------------------------------------------- recent files
+
+const timeAgo = (t) => {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+
+async function renderRecent() {
+  const items = await listRecent();
+  for (const ul of $$('.recent-list')) {
+    ul.innerHTML = '';
+    for (const r of items) {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.className = 'open-recent';
+      const n = document.createElement('span'); n.className = 'rn'; n.textContent = r.name;
+      const m = document.createElement('span'); m.className = 'rm'; m.textContent = fmtBytes(r.size) + ' · ' + timeAgo(r.date);
+      b.append(n, m);
+      b.addEventListener('click', () => openRecent(r.name));
+      const del = document.createElement('button');
+      del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', 'Remove ' + r.name);
+      del.addEventListener('click', async () => { await removeRecent(r.name); renderRecent(); });
+      li.append(b, del);
+      ul.appendChild(li);
+    }
+  }
+  $('#emptyRecent').hidden = !items.length;
+}
+
+async function openRecent(name) {
+  const f = await getRecent(name);
+  if (f) openFile(f);
+  else { toast('This file is no longer available'); renderRecent(); }
+}
+
 // ---------------------------------------------------------------- busy / toast
 
 function setBusy(msg) {
@@ -75,9 +139,10 @@ function setBusy(msg) {
 }
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, kind = '') {
   let t = $('.toast');
-  if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); document.body.appendChild(t); }
+  t.className = 'toast ' + kind;
   t.textContent = msg;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.remove(), 6000);
@@ -91,10 +156,12 @@ const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeou
 const sheet = $('#sheet');
 function openSheet(panel) {
   if (!sheet.hidden && sheet.dataset.panel === panel) { closeSheet(); return; }
+  setTool(null);
   sheet.dataset.panel = panel;
   sheet.hidden = false;
   $$('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === panel));
   if (panel === 'convert') fillFormats();
+  if (panel === 'open') renderRecent();
 }
 function closeSheet() {
   sheet.hidden = true;
@@ -103,7 +170,7 @@ function closeSheet() {
 // bottom bar tabs + the share button at the top right (data-tab="convert")
 $$('[data-tab]').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.tab)));
 $('#btnFit').addEventListener('click', () => viewer.fit());
-// tapping the model closes the sheet
+// touching the model closes the sheet
 $('#viewport').addEventListener('pointerdown', () => { if (!sheet.hidden) closeSheet(); });
 
 // ---------------------------------------------------------------- view bar (always visible)
@@ -115,12 +182,122 @@ $$('#viewbar [data-view]').forEach((b) => b.addEventListener('click', () => {
 }));
 viewer.onViewChange = markView; // null when the user orbits away from a standard view
 
-// ---------------------------------------------------------------- info
+// ---------------------------------------------------------------- tools: measure, section
 
-const nf = new Intl.NumberFormat('en-US');
+function setTool(tool) {
+  if (state.tool === tool) tool = null;
+  // leave the previous tool
+  if (state.tool === 'measure') { viewer.setMeasureMode(null); viewer.clearMeasures(); }
+  if (state.tool === 'section') viewer.setSection(null);
+  state.tool = tool;
+  $$('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
+  $('#measureCard').hidden = tool !== 'measure';
+  $('#sectionCard').hidden = tool !== 'section';
+  $('#selChip').hidden = !!tool || !viewer.selected;
+  if (tool) closeSheet();
+  if (tool === 'measure') {
+    viewer.select(null);
+    viewer.setMeasureMode($('[data-measure].on').dataset.measure);
+  }
+  if (tool === 'section') applySection();
+  updateInsets();
+}
+
+// Space taken by the UI floating over the model, so standard views frame it in the free band.
+// (The small selection chip is not counted: a tap on a part must not move the model.)
+function updateInsets() {
+  if (document.body.dataset.state !== 'loaded') return;
+  const vp = $('#viewport').getBoundingClientRect();
+  const box = (sel) => { const e = $(sel); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r && r.height ? r : null; };
+  let top = 0;
+  for (const s of ['#measureCard', '#sectionCard']) { const r = box(s); if (r) top = Math.max(top, r.bottom - vp.top + 8); }
+  const vb = box('#viewbar');
+  viewer.setInsets(Math.round(top), vb ? Math.round(vp.bottom - vb.top + 8) : 0);
+}
+window.addEventListener('resize', () => requestAnimationFrame(updateInsets));
+$$('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+
+viewer.onMeasure = (text) => { $('#measureOut').textContent = text; };
+$$('[data-measure]').forEach((b) => b.addEventListener('click', () => {
+  $$('[data-measure]').forEach((x) => x.classList.toggle('on', x === b));
+  viewer.setMeasureMode(b.dataset.measure);
+}));
+$('#btnMeasureClear').addEventListener('click', () => viewer.clearMeasures());
+$('#btnMeasureDone').addEventListener('click', () => setTool(null));
+
+const sectionState = { axis: 'z', flip: false };
+function applySection() {
+  viewer.setSection(sectionState.axis, Number($('#sectionPos').value) / 1000, sectionState.flip);
+}
+$$('[data-axis]').forEach((b) => b.addEventListener('click', () => {
+  $$('[data-axis]').forEach((x) => x.classList.toggle('on', x === b));
+  sectionState.axis = b.dataset.axis;
+  applySection();
+}));
+$('#sectionPos').addEventListener('input', applySection);
+$('#btnSectionFlip').addEventListener('click', () => { sectionState.flip = !sectionState.flip; applySection(); });
+$('#btnSectionDone').addEventListener('click', () => setTool(null));
+
+// ---------------------------------------------------------------- selection
+
+viewer.onSelect = (i) => {
+  const p = state.parts[i];
+  showSelection(i === null ? null : { name: p.name || 'part', parts: [i], key: '/' + p.path.join('/') });
+};
+
+function showSelection(sel) {
+  if (!sel && state.isolated) endIsolate(); // nothing selected: bring back the hidden parts
+  state.selection = sel;
+  $('#selChip').hidden = !sel || !!state.tool;
+  if (sel) $('#selName').textContent = sel.name;
+  $$('#partTree .row').forEach((r) => r.classList.toggle('sel', !!sel && r.dataset.key === sel.key));
+}
+
+$('#btnIsolate').addEventListener('click', () => {
+  viewer.isolateSelected();
+  state.isolated = true;
+  $('#btnShowAll').hidden = false;
+  $('#btnIsolate').hidden = true;
+  syncTreeVisibility();
+});
+function endIsolate() {
+  viewer.showAll();
+  state.isolated = false;
+  $('#btnShowAll').hidden = true;
+  $('#btnIsolate').hidden = false;
+  syncTreeVisibility();
+}
+$('#btnShowAll').addEventListener('click', endIsolate);
+$('#btnDeselect').addEventListener('click', () => {
+  viewer.select(null);
+  showSelection(null);
+});
+
+// ---------------------------------------------------------------- parts: tree + explode + details
+
 const fmtLen = (v) => (v >= 100 ? v.toFixed(1) : v >= 1 ? v.toFixed(2) : v.toPrecision(3));
+const partTris = (p) => (p.indices ? p.indices.length : p.positions.length / 3) / 3;
+const rgb = (c) => `rgb(${(c || [0.72, 0.74, 0.78]).map((x) => Math.round(x * 255)).join(',')})`;
+const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.7 9.7 0 0 0 4.4-1"/></svg>';
 
-function fillInfo() {
+// Tree from the assembly paths: node = { name, key, children: Map, parts: [], all: [] }
+function buildTree(parts) {
+  const root = { name: '', key: '', children: new Map(), parts: [], all: [] };
+  parts.forEach((p, i) => {
+    let node = root;
+    node.all.push(i);
+    for (const seg of p.path) {
+      if (!node.children.has(seg)) node.children.set(seg, { name: seg, key: node.key + '/' + seg, children: new Map(), parts: [], all: [] });
+      node = node.children.get(seg);
+      node.all.push(i);
+    }
+    node.parts.push(i);
+  });
+  return root;
+}
+
+function fillParts() {
   const i = state.info || {};
   const dims = viewer.dimensions();
   const rows = [
@@ -133,7 +310,7 @@ function fillInfo() {
   ];
   if (i.products) rows.push(['STEP products', nf.format(i.products)]);
   if (i.instances) rows.push(['Instances', nf.format(i.instances)]);
-  if (dims) rows.push(['Bounding box', `${fmtLen(dims.x)} × ${fmtLen(dims.y)} × ${fmtLen(dims.z)}`]);
+  if (dims) rows.push(['Bounding box', `${fmtLen(dims.x)} × ${fmtLen(dims.y)} × ${fmtLen(dims.z)} mm`]);
   rows.push(['Load time', (state.info.totalMs / 1000).toFixed(1) + ' s']);
   const dl = $('#infoList');
   dl.innerHTML = '';
@@ -142,35 +319,88 @@ function fillInfo() {
     const dd = document.createElement('dd'); dd.textContent = v;
     dl.append(dt, dd);
   }
-  const list = $('#partList');
-  list.innerHTML = '';
-  const max = 1000;
-  $('#partCount').textContent = '(' + nf.format(state.parts.length) + ')';
-  state.parts.slice(0, max).forEach((p, idx) => {
-    const li = document.createElement('li');
-    const sw = document.createElement('span'); sw.className = 'sw';
-    const c = p.color || [0.72, 0.74, 0.78];
-    sw.style.background = `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`;
-    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = p.name || 'part ' + (idx + 1);
-    const tc = document.createElement('span'); tc.className = 'tc';
-    tc.textContent = nf.format((p.indices ? p.indices.length : p.positions.length / 3) / 3) + ' tri.';
-    li.append(sw, nm, tc);
-    li.addEventListener('click', () => {
-      const off = li.classList.toggle('off');
-      viewer.setPartVisible(idx, !off);
-    });
-    list.appendChild(li);
+  $('#partCount').textContent = '(' + nf.format(new Set(state.parts.map((p) => p.group)).size) + ')';
+  $('#explodeRow').hidden = viewer.explodeGroups <= 1;
+
+  state.tree = buildTree(state.parts);
+  const ul = $('#partTree');
+  ul.innerHTML = '';
+  const top = [...state.tree.children.values()];
+  // a single root (the assembly) starts expanded
+  for (const n of top) ul.appendChild(treeRow(n, top.length === 1));
+}
+
+function treeRow(node, expanded = false) {
+  const li = document.createElement('li');
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.dataset.key = node.key;
+  const hasKids = node.children.size > 0;
+  const caret = document.createElement('button');
+  caret.className = 'caret' + (hasKids ? '' : ' leaf');
+  caret.textContent = expanded ? '▾' : '▸';
+  const eye = document.createElement('button');
+  eye.className = 'eye';
+  eye.innerHTML = EYE;
+  eye.setAttribute('aria-label', 'Show / hide ' + node.name);
+  const sw = document.createElement('span');
+  sw.className = 'sw';
+  sw.style.background = rgb(state.parts[node.all[0]].color);
+  const nm = document.createElement('span');
+  nm.className = 'nm';
+  nm.textContent = node.name;
+  const tc = document.createElement('span');
+  tc.className = 'tc';
+  const instances = new Set(node.all.map((k) => state.parts[k].group)).size;
+  tc.textContent = hasKids || instances > 1 ? '×' + instances : nf.format(node.all.reduce((s, k) => s + partTris(state.parts[k]), 0)) + ' tri.';
+  row.append(caret, eye, sw, nm, tc);
+  li.appendChild(row);
+  let sub = null;
+  const expand = (on) => {
+    if (on && !sub && hasKids) {
+      sub = document.createElement('ul');
+      for (const c of node.children.values()) sub.appendChild(treeRow(c));
+      li.appendChild(sub);
+      syncTreeVisibility();
+    }
+    if (sub) sub.hidden = !on;
+    caret.textContent = on ? '▾' : '▸';
+  };
+  if (expanded) expand(true);
+  caret.addEventListener('click', () => expand(caret.textContent === '▸'));
+  eye.addEventListener('click', () => {
+    const show = !node.all.every((k) => viewer.meshes[k].visible);
+    for (const k of node.all) viewer.setPartVisible(k, show);
+    syncTreeVisibility();
   });
-  if (state.parts.length > max) {
-    const li = document.createElement('li');
-    li.className = 'muted';
-    li.textContent = `… ${nf.format(state.parts.length - max)} more parts`;
-    list.appendChild(li);
+  nm.addEventListener('click', () => {
+    viewer.selectParts(node.all);
+    showSelection({ name: node.name, parts: node.all, key: node.key });
+  });
+  row._node = node;
+  row._eye = eye;
+  return li;
+}
+
+function syncTreeVisibility() {
+  for (const row of $$('#partTree .row')) {
+    const n = row._node;
+    if (!n) continue;
+    const vis = n.all.filter((k) => viewer.meshes[k] && viewer.meshes[k].visible).length;
+    row.classList.toggle('off', vis === 0);
+    row._eye.innerHTML = vis === 0 ? EYE_OFF : EYE;
   }
 }
 
+$('#explode').addEventListener('input', (e) => viewer.setExplode(Number(e.target.value) / 100));
+
 // ---------------------------------------------------------------- display panel
 
+$$('[data-look]').forEach((b) => b.addEventListener('click', () => {
+  $$('[data-look]').forEach((x) => x.classList.toggle('on', x === b));
+  viewer.setLook(b.dataset.look);
+}));
+$('#optShadow').addEventListener('change', (e) => viewer.setShadow(e.target.checked));
 $('#optEdges').addEventListener('change', async (e) => {
   if (e.target.checked && viewer.triangles > 400000) { setBusy('Computing edges…'); await nextFrame(); }
   viewer.setEdges(e.target.checked);
@@ -186,17 +416,43 @@ $('#btnShot').addEventListener('click', async () => {
   offerSave(blob, baseName() + '.png', 'image/png');
 });
 
-// ---------------------------------------------------------------- convert panel
+// ---------------------------------------------------------------- AR (iOS Quick Look)
+
+const supportsAR = (() => { try { return document.createElement('a').relList.supports('ar'); } catch { return false; } })();
+$('#btnAR').hidden = !supportsAR;
+$('#btnAR').addEventListener('click', async () => {
+  setBusy('Preparing AR model…');
+  try {
+    const blob = await viewer.exportUSDZ();
+    const a = document.createElement('a');
+    a.rel = 'ar';
+    a.href = URL.createObjectURL(blob);
+    a.appendChild(document.createElement('img')); // Quick Look needs an <img> child
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (err) {
+    console.error(err);
+    toast('AR not available: ' + (err.message || err));
+  } finally {
+    setBusy(null);
+  }
+});
+
+// ---------------------------------------------------------------- save / share / convert
 
 function baseName() {
   const n = state.file ? state.file.name : 'model';
   return n.replace(/\.[^.]+$/, '') || 'model';
 }
 
-// "original" = the opened file as it is; the other keys are conversions (writers.js)
+// "original" = the opened file as it is; "usdz" is built from the view (main thread); the rest = writers.js
 function exportChoices() {
   const ext = (extOf(state.file && state.file.name) || 'file').toUpperCase();
-  return [['original', { label: `Original file (${ext})` }], ...Object.entries(FORMATS)];
+  return [
+    ['original', { label: `Original file (${ext})` }],
+    ...Object.entries(FORMATS),
+    ['usdz', { label: 'USDZ (AR, Apple)', ext: 'usdz', mime: 'model/vnd.usdz+zip' }],
+  ];
 }
 
 function fillFormats() {
@@ -229,12 +485,18 @@ function updateNote() {
     stla: 'Text STL: about 5 times larger than binary.',
     obj: 'One "o" object per part; colours as vertex colours.',
     ply: 'Binary, with vertex colours.',
+    glb: 'Single-file glTF (metres, Y up) for the web, PowerPoint, Blender… Parts and colours are kept.',
+    '3mf': 'For 3D printing slicers: millimetres, one object per part, colours.',
+    usdz: 'For AR Quick Look on iPhone and iPad (real size, on the floor). Uses the current look and exploded view.',
   };
   const src = extOf(state.file && state.file.name);
   let note = notes[state.exportFmt] || '';
   if (state.exportFmt === 'step' && (src === 'step' || src === 'stp')) note += ' Note: the source file is already a STEP file.';
   if (state.exportFmt === 'step' && estimateSTEPBytes(state.parts) > STEP_WARN_BYTES) {
     note += ' This mesh is very dense: the STEP file will be very large.';
+  }
+  if (state.exportFmt !== 'original' && state.exportFmt !== 'usdz' && viewer.meshes.some((m) => !m.visible)) {
+    note += ' Hidden parts are left out.';
   }
   $('#convNote').textContent = note;
   // the original file can be shared right away; a conversion needs a second tap (see top of file)
@@ -253,10 +515,14 @@ $('#btnExport').addEventListener('click', async () => {
       `The STEP file will be about ${fmtBytes(est)} (${nf.format(countTriangles(parts))} triangles).\n` +
       'An iPhone may run out of memory. Continue?')) return;
   }
-  const f = FORMATS[fmt];
+  const f = exportChoices().find(([k]) => k === fmt)[1];
   hideSave();
   setBusy('Converting to ' + f.label + '…');
   try {
+    if (fmt === 'usdz') {
+      offerSave(await viewer.exportUSDZ(), baseName() + '.usdz', f.mime);
+      return;
+    }
     const visible = parts.filter((_, i) => viewer.meshes[i] ? viewer.meshes[i].visible : true);
     const res = await exportParts(fmt, visible.length ? visible : parts, baseName());
     const blob = new Blob(res.chunks, { type: f.mime });
@@ -284,15 +550,13 @@ function exportParts(format, parts, name) {
   });
 }
 
-// ---------------------------------------------------------------- save / share
-
 function offerSave(blob, name, mime, triangles) {
   state.pending = { blob, name, mime };
   $('#saveName').textContent = name;
   $('#saveSize').textContent = fmtBytes(blob.size) + (triangles ? ' · ' + nf.format(triangles) + ' triangles' : '');
   $('#savebar').hidden = false;
   document.body.dataset.saveReady = '1';
-  if (sheet.hidden) openSheet(sheet.dataset.panel || 'convert');
+  if (sheet.hidden) openSheet(sheet.dataset.panel && sheet.dataset.panel !== 'open' ? sheet.dataset.panel : 'convert');
   requestAnimationFrame(() => $('#savebar').scrollIntoView({ behavior: 'smooth', block: 'end' }));
 }
 
@@ -330,11 +594,51 @@ async function shareBlob(blob, name, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-// ---------------------------------------------------------------- service worker (HTTPS only)
+// ---------------------------------------------------------------- view links
+// The link carries only the file name and the camera: the file itself never leaves the device.
+// It reopens the view if the receiver has the same file among the recent ones.
 
+function viewLink() {
+  const v = { f: state.file.name, ...viewer.getViewState() };
+  return location.origin + location.pathname + '#view=' + encodeURIComponent(JSON.stringify(v));
+}
+window.__viewLink = () => viewLink(); // for tools/e2e.mjs
+
+$('#btnViewLink').addEventListener('click', async () => {
+  const url = viewLink();
+  if (navigator.share) {
+    try { await navigator.share({ url, title: state.file.name + ' – 3D Viewer' }); return; } catch (err) { if (err && err.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Link copied. It opens this view for anyone who has ' + state.file.name + ' among the recent files.', 'info');
+  } catch {
+    prompt('Copy this link:', url);
+  }
+});
+
+async function handleViewLink() {
+  const m = /#view=(.+)$/.exec(location.hash);
+  if (!m) return;
+  let v;
+  try { v = JSON.parse(decodeURIComponent(m[1])); } catch { return; }
+  if (!v || !v.f) return;
+  state.pendingView = v;
+  const f = await getRecent(v.f);
+  if (f) openFile(f);
+  else toast(`This link shows a view of "${v.f}". Open that file to see it.`, 'info');
+}
+
+// ---------------------------------------------------------------- start
+
+renderRecent();
+handleViewLink();
+window.addEventListener('hashchange', handleViewLink);
+
+// service worker (HTTPS only)
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 if ('serviceWorker' in navigator && window.isSecureContext && !local) {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
 }
 
-window.__app = { state, viewer, openFile }; // for tools/e2e.mjs
+window.__app = { state, viewer, openFile, openRecent, renderRecent }; // for tools/e2e.mjs

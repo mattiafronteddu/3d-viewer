@@ -79,8 +79,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   top: calc(var(--top-h) + var(--safe-t));
   bottom: calc(var(--bar-h) + var(--safe-b));
   left: 0; right: 0;
-  display: flex; align-items: center; justify-content: center;
+  display: flex; align-items: safe center; justify-content: center;
   padding: 16px;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; /* long list of recent files */
   z-index: 2;
 }
 body:not([data-state="empty"]) .empty { display: none; }
@@ -113,7 +114,7 @@ body:not([data-state="empty"]) .empty { display: none; }
   position: fixed; inset: auto 0 0 0;
   height: calc(var(--bar-h) + var(--safe-b));
   padding-bottom: var(--safe-b);
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(22, 27, 34, 0.94);
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
@@ -145,6 +146,7 @@ body:not([data-state="empty"]) .empty { display: none; }
 .sheet[hidden] { display: block; transform: translateY(110%); pointer-events: none; }
 .sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 4px auto 6px; }
 .panel { display: none; }
+.sheet[data-panel="open"] .panel[data-panel="open"],
 .sheet[data-panel="info"] .panel[data-panel="info"],
 .sheet[data-panel="display"] .panel[data-panel="display"],
 .sheet[data-panel="convert"] .panel[data-panel="convert"] { display: block; }
@@ -226,3 +228,81 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
   background: #3b1d1d; border: 1px solid var(--danger); color: #ffd7d3;
   z-index: 40; font-size: 14px;
 }
+.toast.info { background: #13233a; border-color: var(--accent); color: #d6e6ff; }
+
+/* ---- top bar: AR button */
+.ar-tag { font-size: 11px; font-weight: 700; margin-left: 2px; }
+#btnAR { display: flex; align-items: center; gap: 2px; }
+#btnAR[hidden] { display: none; }
+
+/* ---- floating cards over the model (selection chip, measure, section) */
+.card {
+  position: fixed; z-index: 13;
+  left: 50%; transform: translateX(-50%);
+  width: min(calc(100% - 20px), 520px);
+  top: calc(var(--top-h) + var(--safe-t) + 8px);
+  background: rgba(31, 38, 48, 0.94);
+  border: 1px solid var(--line); border-radius: 14px;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  padding: 8px;
+}
+.card[hidden] { display: none; }
+body:not([data-state="loaded"]) .card { display: none; }
+.chip { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 12px; }
+.chip .sel-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 14px; }
+.chip button { padding: 6px 10px; font-size: 13px; }
+.chip button[hidden] { display: none; }
+.chip .x { padding: 4px 10px; font-size: 18px; line-height: 1; background: none; border: 0; color: var(--muted); }
+.tool { display: grid; gap: 8px; }
+.seg3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; background: var(--bg); border-radius: 10px; padding: 3px; }
+.seg3 button { padding: 7px 0; font-size: 13px; background: none; border: 0; border-radius: 8px; color: var(--muted); }
+.seg3 button.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.readout { font-size: 14px; text-align: center; padding: 2px 4px; font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.tool-actions { display: flex; gap: 8px; }
+.tool-actions button { flex: 1; padding: 8px; font-size: 14px; }
+.tool input[type="range"], .slider-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+/* measurement labels (positioned by viewer.js) */
+.vlabels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.vlabel {
+  position: absolute; left: 0; top: 0; white-space: nowrap;
+  background: #ffb020; color: #1a1300; font-weight: 700; font-size: 13px;
+  padding: 2px 7px; border-radius: 6px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- parts panel: explode slider, assembly tree, details */
+.slider-row { display: flex; align-items: center; gap: 12px; padding: 4px 2px 10px; }
+.slider-row[hidden] { display: none; }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { padding-left: 16px; }
+.tree .row {
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 2px; border-bottom: 1px solid var(--line); font-size: 14px;
+}
+.tree .row.sel { background: rgba(31, 111, 235, 0.18); }
+.tree .row.off .nm, .tree .row.off .sw { opacity: 0.4; }
+.tree .caret { width: 22px; height: 22px; flex: none; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; }
+.tree .caret.leaf { visibility: hidden; }
+.tree .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; border: 1px solid rgba(255, 255, 255, 0.15); }
+.tree .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree .tc { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tree .eye { padding: 2px 6px; border: 0; background: none; color: var(--muted); }
+.tree .eye svg { width: 18px; height: 18px; }
+.details { margin-top: 14px; }
+.details summary { color: var(--muted); padding: 6px 0; cursor: pointer; }
+.details .kv { margin-top: 6px; }
+
+/* ---- recent files */
+.recent-box { margin-top: 22px; text-align: left; }
+.recent-box h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+.recent-list { list-style: none; margin: 0; padding: 0; }
+.recent-list li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.recent-list .open-recent {
+  flex: 1; min-width: 0; text-align: left; background: none; border: 0; border-radius: 0; padding: 10px 2px;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.recent-list .rn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+.recent-list .rm { color: var(--muted); font-size: 12px; }
+.recent-list .del { background: none; border: 0; color: var(--muted); font-size: 18px; padding: 6px 10px; }
