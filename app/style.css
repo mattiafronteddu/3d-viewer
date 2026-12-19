@@ -146,7 +146,7 @@ body:not([data-state="empty"]) .empty { display: none; }
 .sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 4px auto 6px; }
 .panel { display: none; }
 .sheet[data-panel="info"] .panel[data-panel="info"],
-.sheet[data-panel="view"] .panel[data-panel="view"],
+.sheet[data-panel="display"] .panel[data-panel="display"],
 .sheet[data-panel="convert"] .panel[data-panel="convert"] { display: block; }
 .panel h2 { font-size: 17px; margin: 4px 0 10px; }
 .panel h3 { font-size: 14px; margin: 16px 0 6px; }

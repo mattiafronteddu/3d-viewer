@@ -113,6 +113,23 @@ try {
       await page.click('#viewbar [data-view="iso"]');
     }
 
+    // every sheet must actually show its panel (a CSS selector left behind once made "Display" empty)
+    if (f === files[0]) {
+      for (const tab of ['info', 'display', 'convert']) {
+        await page.click(`[data-tab="${tab}"]`);
+        await new Promise((res) => setTimeout(res, 400));
+        const h = await page.evaluate((t) => {
+          const p = document.querySelector(`.panel[data-panel="${t}"]`);
+          return p ? p.getBoundingClientRect().height : 0;
+        }, tab);
+        if (h < 80) failed++;
+        console.log(`${h >= 80 ? 'ok  ' : 'FAIL'} pannello ${tab}: ${Math.round(h)} px visibili`);
+        await page.screenshot({ path: join(out, `e2e-05-panel-${tab}.png`) });
+        await page.click(`[data-tab="${tab}"]`); // close
+        await new Promise((res) => setTimeout(res, 400));
+      }
+    }
+
     // open the Info sheet once, for a screenshot of the panel
     if (f === files[0]) {
       await page.click('[data-tab="info"]');
