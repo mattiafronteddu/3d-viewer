@@ -1,4 +1,4 @@
-﻿# 3D Viewer: stato del lavoro (19/12/2026)
+# 3D Viewer: stato del lavoro (19/12/2026)
 
 PWA per iPhone che apre file 3D in anteprima e li converte tra formati. Gira tutta sul telefono, senza server.
 Non Ã¨ un'app nativa perchÃ© si sviluppa da Windows, senza Mac: si installa da Safari con "Aggiungi a Home".
