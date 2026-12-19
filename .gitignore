@@ -1,0 +1,24 @@
+# dipendenze e output dei test
+node_modules/
+test-out/
+
+# generati da `npm run build` (il workflow di GitHub li rigenera)
+app/vendor/
+app/icons/
+
+# file CAD di lavoro nella cartella principale: non vanno nel repository
+/*.prt
+/*.stp
+/*.step
+/*.igs
+/*.iges
+/*.stl
+
+# Dropbox / sistema
+*Copia in conflitto*
+*conflicted copy*
+.dropbox
+.dropbox.attr
+desktop.ini
+Thumbs.db
+.DS_Store

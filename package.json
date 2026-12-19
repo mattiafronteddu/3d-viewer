@@ -1,0 +1,25 @@
+{
+  "name": "3d-viewer",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "vendor": "node tools/vendor.mjs",
+    "icons": "node tools/icons.mjs",
+    "build": "node tools/vendor.mjs && node tools/icons.mjs",
+    "test": "node tools/test-writers.mjs && node tools/test-tess.mjs",
+    "e2e": "node tools/e2e.mjs",
+    "start": "node tools/serve.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "occt-import-js": "^0.0.23",
+    "three": "^0.187.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "puppeteer-core": "^26.3.0"
+  }
+}
