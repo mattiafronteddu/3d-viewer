@@ -45,7 +45,7 @@ L'app è web, quindi gira su entrambi (Safari su iOS, Chrome su Android). Differ
 - **Barra delle viste** sempre visibile (Iso / Front / Back / Left / Right / Top / Bottom). Le viste standard inquadrano il modello nello spazio libero tra le schede in alto e la barra in basso (`viewer.setInsets`).
 - **Parts:** albero dell'assieme dai percorsi delle parti (occhio = mostra/nascondi il ramo, tocco sul nome = seleziona), cursore **Explode**, dettagli del file.
 - **Selezione:** tocco sul modello → chip in alto con nome, **Isolate** / Show all.
-- **Display:** aspetto CAD / Metal / Plastic (riflessi da RoomEnvironment, tone mapping Neutral), ombra morbida, bordi, wireframe, asse verticale Z/Y, screenshot PNG.
+- **Display:** aspetto CAD / Metal / Plastic (riflessi da RoomEnvironment, tone mapping Neutral), ombra morbida, bordi, wireframe, asse verticale Z/Y, screenshot PNG. Lo **screenshot si salva subito, senza popup** (richiesta dell'utente): Android/computer → download con avviso; iPhone → menu di condivisione di iOS con "Salva immagine" (un'app web non può scrivere nelle Foto da sola). Il PNG è creato in modo sincrono (`viewer.screenshotNow`, `toDataURL`) perché iOS accetta `navigator.share` solo dentro il tocco. Nome: `<file>_<data>_<ora>.png`.
 - **Measure:** quattro modalità.
   - *Distance*: due punti, con ΔX ΔY ΔZ nelle coordinate del file. *Angle*: tra due facce (tra le normali).
   - *Hole*: un tocco sulla parete di un foro (o di un perno) → Ø, centro e asse, disegnati. Se il tocco non è su un cilindro, si possono toccare 3 punti sul bordo.

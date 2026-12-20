@@ -923,6 +923,16 @@ export class Viewer {
     return new Promise((res) => this.renderer.domElement.toBlob(res, 'image/png'));
   }
 
+  // Synchronous PNG of the current view: usable inside a tap, where iOS still allows the share sheet.
+  screenshotNow() {
+    this.renderer.render(this.scene, this.camera);
+    const url = this.renderer.domElement.toDataURL('image/png');
+    const bin = atob(url.slice(url.indexOf(',') + 1));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/png' });
+  }
+
   // AR on Android (Chrome + ARCore, WebXR 'immersive-ar'): a ring follows the detected floor/table,
   // a tap places the model there at real size. `overlay` is a DOM element shown over the camera
   // (dom-overlay); `onEnd` is called when the session finishes.

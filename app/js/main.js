@@ -434,9 +434,15 @@ $$('[data-up]').forEach((b) => b.addEventListener('click', () => {
   $$('[data-up]').forEach((x) => x.classList.toggle('on', x === b));
   viewer.setUpAxis(b.dataset.up);
 }));
-$('#btnShot').addEventListener('click', async () => {
-  const blob = await viewer.screenshot();
-  offerSave(blob, baseName() + '.png', 'image/png', 0, 'png');
+// Screenshot: saved straight away. Android / computer: download (Downloads / gallery).
+// iPhone: the iOS share sheet opens with "Save Image" (a web app cannot write to Photos by itself);
+// the PNG is made synchronously so the tap still counts as the user gesture iOS requires.
+$('#btnShot').addEventListener('click', () => {
+  const blob = viewer.screenshotNow();
+  const d = new Date(), p = (x) => String(x).padStart(2, '0');
+  const name = `${originalBase()}_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.png`;
+  if (isIOS) shareBlob(blob, name, 'image/png');
+  else { downloadBlob(blob, name); toast('Screenshot saved: ' + name, 'info'); }
 });
 
 // ---------------------------------------------------------------- AR
@@ -721,7 +727,13 @@ async function shareBlob(blob, name, mime) {
       console.warn('share failed, falling back to download', err);
     }
   }
-  const url = URL.createObjectURL(file);
+  downloadBlob(file, name);
+}
+
+// Plain download (Downloads folder on Android and computers).
+function downloadBlob(blob, name) {
+  window.__lastDownload = name; // for tools/e2e.mjs
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = name;
   document.body.appendChild(a);
