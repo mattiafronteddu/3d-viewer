@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from './serve.mjs';
 import { DEVICE, DEVICE_NAME } from './devices.mjs';
 import { makeBox, makeTube, makeTessellatedStep } from './fixtures.mjs';
-import { writeSTLBinary } from '../app/js/writers.js';
+import { writeSTLBinary, writeSTEP } from '../app/js/writers.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'test-out');
@@ -24,12 +24,14 @@ const F = {
   cube: join(out, 'f-cube.stl'), // 10 x 20 x 30 box at the origin
   tubes: join(out, 'f-tubes.stl'), // two tubes, hole Ø 13.2, h 10, at (0,0) and (40,40)
   assy: join(out, 'f-assy.stp'), // ASSY: BLOCK x2, STRIP (tessellated)
+  brep: join(out, 'f-brep.step'), // exact geometry (B-rep) box, read by OpenCascade
   glb: join(out, 'test.glb'), // from npm test: 4 parts, 164 triangles
   tmf: join(out, 'test.3mf'),
 };
 writeFileSync(F.cube, writeSTLBinary([makeBox('Cube', [0, 0, 0], [10, 20, 30])]));
 writeFileSync(F.tubes, writeSTLBinary([makeTube('Tube 1', [0, 0], 15, 6.6, 10, 48), makeTube('Tube 2', [40, 40], 15, 6.6, 10, 48)]));
 writeFileSync(F.assy, makeTessellatedStep());
+writeFileSync(F.brep, writeSTEP([makeBox('Box', [0, 0, 0], [10, 20, 30], [0.8, 0.2, 0.1])], { name: 'f-brep' }).join(''));
 for (const f of [F.glb, F.tmf]) if (!existsSync(f)) { console.error('Manca ' + f + ': lancia prima npm test'); process.exit(1); }
 
 let failed = 0;
@@ -280,6 +282,47 @@ try {
   });
   check(inside, 'nome lungo: il pulsante Save / Share resta dentro il popup');
   await page.screenshot({ path: join(out, 'f-11-long-name.png') });
+  await page.click('#saveClose'); await sleep(100);
+
+  // export mesh quality: only for exact-geometry files (STEP B-rep, IGES, BREP)
+  console.log('Qualità della mesh per l\'export');
+  r = await open(F.cube); // STL: a mesh, nothing to re-mesh
+  await page.click('#btnShare'); await sleep(300);
+  await page.click('label:has(input[name="fmt"][value="stl"])');
+  check(await page.$eval('#qualityRow', (e) => e.hidden), 'file STL: niente impostazioni di qualità');
+  await page.click('#saveClose'); await sleep(100);
+  r = await open(F.brep);
+  await page.click('#btnShare'); await sleep(300);
+  check(await page.$eval('#qualityRow', (e) => e.hidden), 'STEP B-rep, file originale: impostazioni nascoste');
+  await page.click('label:has(input[name="fmt"][value="stl"])');
+  const qv = await page.evaluate(() => ({ vis: !document.getElementById('qualityRow').hidden, lin: document.getElementById('qLin').value, ang: document.getElementById('qAng').value, note: document.getElementById('convNote').textContent }));
+  check(qv.vis && qv.lin === '0.025' && qv.ang === '1' && qv.note.includes('meshed again at 0.025 mm / 1°'), `STEP B-rep → STL: qualità ${qv.lin} mm / ${qv.ang}° (default)`);
+  // values are cleaned (comma, out of range) and remembered
+  await page.$eval('#qLin', (e) => { e.value = '0,05'; e.dispatchEvent(new Event('change')); });
+  await page.$eval('#qAng', (e) => { e.value = '500'; e.dispatchEvent(new Event('change')); });
+  const qv2 = await page.evaluate(() => [document.getElementById('qLin').value, document.getElementById('qAng').value]);
+  check(qv2[0] === '0.05' && qv2[1] === '45', `valori puliti: 0,05 → ${qv2[0]} mm, 500° → ${qv2[1]}° (massimo)`);
+  await page.$eval('#qAng', (e) => { e.value = '5'; e.dispatchEvent(new Event('change')); });
+  await page.evaluate(() => { window.__remeshCount = 0; delete document.body.dataset.saveReady; });
+  await page.click('#btnExport');
+  await page.waitForFunction(() => document.body.dataset.saveReady === '1' || document.querySelector('.toast'), { timeout: 120000 });
+  let rc = await page.evaluate(() => ({ n: window.__remeshCount, name: window.__app.state.pending?.name }));
+  check(rc.n === 1 && rc.name === 'f-brep.stl', `STL esportato con nuova triangolazione (${rc.n}×): ${rc.name}`);
+  await page.click('label:has(input[name="fmt"][value="obj"])');
+  await page.evaluate(() => { delete document.body.dataset.saveReady; });
+  await page.click('#btnExport');
+  await page.waitForFunction(() => document.body.dataset.saveReady === '1', { timeout: 120000 });
+  rc = await page.evaluate(() => window.__remeshCount);
+  check(rc === 1, 'secondo formato con la stessa qualità: triangolazione riusata, non rifatta');
+  await page.click('#saveClose'); await sleep(100);
+  await page.reload({ waitUntil: 'load' });
+  r = await open(F.brep);
+  await page.click('#btnShare'); await sleep(300);
+  await page.click('label:has(input[name="fmt"][value="stl"])');
+  const qv3 = await page.evaluate(() => [document.getElementById('qLin').value, document.getElementById('qAng').value]);
+  check(qv3.join() === '0.05,5', `valori ricordati dopo il ricaricamento: ${qv3[0]} mm / ${qv3[1]}°`);
+  await page.$eval('#qLin', (e) => { e.value = '0.025'; e.dispatchEvent(new Event('change')); });
+  await page.$eval('#qAng', (e) => { e.value = '1'; e.dispatchEvent(new Event('change')); });
   await page.click('#saveClose'); await sleep(100);
 
   console.log('Export GLB, 3MF, USDZ');

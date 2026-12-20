@@ -66,7 +66,7 @@ function worker(url, type) {
   return new Worker(new URL(url, import.meta.url), type ? { type } : undefined);
 }
 
-function runWorker(w, msg, transfer, onProgress) {
+function runWorker(w, msg, transfer, onProgress, signal) {
   return new Promise((resolve, reject) => {
     w.onmessage = (e) => {
       const d = e.data;
@@ -74,8 +74,25 @@ function runWorker(w, msg, transfer, onProgress) {
       else { w.terminate(); if (d.type === 'error') reject(new Error(d.message)); else resolve(d); }
     };
     w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Worker error')); };
+    if (signal) signal.addEventListener('abort', () => { w.terminate(); reject(new DOMException('Cancelled', 'AbortError')); });
     w.postMessage(msg, transfer);
   });
+}
+
+// Exact-geometry (B-rep) files can be meshed again at a chosen quality, for export.
+export const occtFormatOf = (name) => ({ step: 'step', stp: 'step', iges: 'iges', igs: 'iges', brep: 'brep', brp: 'brep' }[extOf(name)] || null);
+
+/** Re-mesh a STEP / IGES / BREP file with OpenCascade: quality = { linear: mm, angular: degrees }. */
+export async function remesh(file, quality, onProgress = () => {}, signal) {
+  const format = occtFormatOf(file.name);
+  if (!format) throw new Error('Only STEP, IGES and BREP files can be meshed again');
+  const buffer = await file.arrayBuffer();
+  const r = await runWorker(worker('./occt-worker.js'), { buffer, format, quality }, [buffer], onProgress, signal);
+  r.parts.forEach((p, i) => {
+    if (!p.path || !p.path.length) p.path = [p.name || 'part ' + (i + 1)];
+    if (p.group === undefined) p.group = i;
+  });
+  return r.parts;
 }
 
 async function readSTEP(buffer, onProgress) {

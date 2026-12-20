@@ -18,18 +18,19 @@ const colorOf = (c) => (Array.isArray(c) && c.length >= 3 ? [toSRGB(c[0]), toSRG
 const keyOf = (c) => (c ? c.map((x) => x.toFixed(4)).join(',') : '');
 
 self.onmessage = async (e) => {
-  const { buffer, format } = e.data;
+  // quality: optional { linear: mm, angular: degrees } for export meshes; default = light mesh for the view
+  const { buffer, format, quality } = e.data;
   try {
     const t0 = Date.now();
     self.postMessage({ type: 'progress', msg: 'Starting OpenCascade…' });
     const occt = await getOcct();
-    self.postMessage({ type: 'progress', msg: 'Meshing B-rep (OpenCascade)…' });
-    const params = {
-      linearUnit: 'millimeter',
-      linearDeflectionType: 'bounding_box_ratio',
-      linearDeflection: 0.001,
-      angularDeflection: 0.5,
-    };
+    self.postMessage({
+      type: 'progress',
+      msg: quality ? `Meshing at ${quality.linear} mm / ${quality.angular}° (OpenCascade)…` : 'Meshing B-rep (OpenCascade)…',
+    });
+    const params = quality
+      ? { linearUnit: 'millimeter', linearDeflectionType: 'absolute_value', linearDeflection: quality.linear, angularDeflection: (quality.angular * Math.PI) / 180 }
+      : { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.001, angularDeflection: 0.5 };
     const data = new Uint8Array(buffer);
     const res = format === 'iges' ? occt.ReadIgesFile(data, params)
       : format === 'brep' ? occt.ReadBrepFile(data, params)

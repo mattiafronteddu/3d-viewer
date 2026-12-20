@@ -97,7 +97,7 @@ body:not([data-state="empty"]) .empty { display: none; }
   position: fixed; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
   background: rgba(13, 17, 23, 0.72);
-  z-index: 30;
+  z-index: 38; /* above the Save / Share dialog (35): progress and Cancel stay visible */
   text-align: center;
   padding: 24px;
 }
@@ -254,7 +254,9 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 .dialog-head { display: flex; align-items: center; padding: 14px 10px 6px 18px; }
 .dialog-head h2 { flex: 1; margin: 0; font-size: 18px; }
 .dialog-head .x { background: none; border: 0; color: var(--muted); font-size: 24px; line-height: 1; padding: 4px 10px; }
-.dialog-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px 4px; }
+/* min-height: 0 lets the body shrink and scroll, so the footer (action button) always stays on screen */
+.dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px 4px; }
+.dialog-head, .dialog-foot { flex: none; }
 .dialog-body .note { margin: 10px 4px 4px; min-height: 2.6em; }
 .dialog-foot {
   display: grid; grid-template-columns: minmax(0, 1fr); /* lets a long file name shrink with "…" */
@@ -278,6 +280,15 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
   -webkit-user-select: text; user-select: text;
 }
 .name-field .ext { color: var(--muted); font-size: 16px; padding-left: 2px; white-space: nowrap; }
+
+.quality-row { display: grid; gap: 6px; margin-top: 14px; }
+.quality-row[hidden] { display: none; }
+.q-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.q-field { display: grid; gap: 4px; }
+.q-lbl { color: var(--muted); font-size: 12px; margin-left: 2px; }
+.q-field .name-field input { padding: 10px 0; -moz-appearance: textfield; }
+.q-field input::-webkit-inner-spin-button, .q-field input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#busyCancel[hidden] { display: none; }
 
 .fmt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .fmt-grid label {

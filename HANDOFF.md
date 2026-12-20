@@ -57,6 +57,12 @@ L'app è web, quindi gira su entrambi (Safari su iOS, Chrome su Android). Differ
 - **AR** (solo dove `rel="ar"` è supportato, cioè Safari iOS/iPadOS): pulsante in alto, genera un USDZ (metri, Y su, appoggiato al pavimento) e apre AR Quick Look. **Non provato su un iPhone vero.**
 - **Save / Share** (pulsante in alto a destra): **popup centrato** (non più pannello dal basso, su richiesta dell'utente) con il file originale in evidenza (condiviso subito) e i formati di conversione in una griglia: STEP, STL bin/ASCII, OBJ, PLY, **GLB**, **3MF**, **USDZ**. Il pulsante d'azione è sempre visibile in fondo; dopo la conversione al suo posto compare il file pronto con "Save / Share". Le parti nascoste sono escluse. **Campo "File name"** in cima: precompilato con il nome del file aperto (riparte da lì a ogni nuovo file), estensione mostrata a fianco e aggiornata col formato, vale anche per file originale, PNG e USDZ; rinominando dopo una conversione il file pronto prende il nuovo nome senza riconvertire; caratteri `\ / : * ? " < > |` → `-`; un'estensione scritta a mano uguale a quella del formato non viene raddoppiata. "Share a link to this view": link con nome del file + camera (il file non viene caricato da nessuna parte); chi lo apre vede la vista se ha lo stesso file tra i recenti, altrimenti un messaggio.
 
+## Qualità della mesh per l'export
+- Solo file a geometria esatta (STEP B-rep, IGES, BREP; negli assiemi misti solo le parti B-rep): nel popup Save / Share compaiono **Max deviation (mm)** e **Max angle (°)**, default scelti dall'utente **0,025 mm e 1°**, salvati sul dispositivo (`localStorage` `3dv-quality`). Accettano virgola o punto; limiti 0,001–10 mm e 0,1–45°.
+- La vista resta sulla triangolazione leggera (0,1% dell'ingombro / 0,5 rad); per l'export il file viene ritriangolato da OpenCascade con `linearDeflectionType: 'absolute_value'` (`readers.remesh`). Il risultato è memorizzato per file + tolleranze: più formati di fila non rifanno il calcolo. Le parti nascoste restano escluse (abbinate per `group`).
+- Durante la triangolazione la schermata di attesa mostra **Cancel** (termina il worker). La schermata di attesa sta sopra il popup (z-index 38 > 35).
+- Misure sul pezzo NX reale (nel browser, PC): vista 4.332 triangoli; 0,025 mm / 5° → 30.340 triangoli, STL 1,45 MB, ~4 s; **0,025 mm / 1° → 547.962 triangoli, STL 26 MB, 236 s** (l'angolo di 1° dà ~360 lati a ogni foro). Sul telefono i tempi saranno più lunghi.
+
 ## Formati
 | Formato | Lettura | Scrittura |
 |---|---|---|

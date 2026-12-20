@@ -1,7 +1,7 @@
 // UI logic. Saving goes through a second "Save / Share" tap after a conversion, because iOS only allows
 // navigator.share() inside a fresh user gesture (not after an async conversion).
 import { Viewer } from './viewer.js';
-import { readFile, extOf } from './readers.js';
+import { readFile, extOf, remesh } from './readers.js';
 import { FORMATS, countTriangles, estimateSTEPBytes, fmtBytes } from './writers.js';
 import { listRecent, addRecent, getRecent, removeRecent } from './recent.js';
 
@@ -152,9 +152,12 @@ async function openRecent(name) {
 
 // ---------------------------------------------------------------- busy / toast
 
-function setBusy(msg) {
+// onCancel: shows a Cancel button (long operations, e.g. fine meshing for export)
+function setBusy(msg, onCancel = null) {
   $('#busy').hidden = !msg;
   if (msg) $('#busyMsg').textContent = msg;
+  $('#busyCancel').hidden = !(msg && onCancel);
+  $('#busyCancel').onclick = onCancel;
 }
 
 let toastTimer;
@@ -598,10 +601,70 @@ function fillFormats() {
       box.appendChild(t);
     } else {
       const [title, sub] = SHORT[key] || [f.label, ''];
-      tile(key, title, sub, key === 'step' ? '~' + fmtBytes(stepBytes) : '');
+      // with a re-mesh at the chosen quality the size is only known afterwards
+      tile(key, title, sub, key === 'step' && !qualityApplies('step') ? '~' + fmtBytes(stepBytes) : '');
     }
   }
+  $('#qLin').value = quality.linear;
+  $('#qAng').value = quality.angular;
   updateNote();
+}
+
+// ---- export mesh quality (exact-geometry files: STEP B-rep, IGES, BREP)
+// The view keeps the light mesh; for an export the file is meshed again with these tolerances.
+const Q_DEFAULT = { linear: 0.025, angular: 1 }; // mm, degrees (the user's choice)
+let quality = (() => {
+  try {
+    const q = JSON.parse(localStorage.getItem('3dv-quality'));
+    if (q && q.linear > 0 && q.angular > 0) return q;
+  } catch { /* private mode */ }
+  return { ...Q_DEFAULT };
+})();
+const brepMode = () => (/^(STEP \(B-rep\)|IGES|BREP)/.test(state.format) ? 'all' : /mixed assembly/.test(state.format) ? 'mixed' : null);
+const qualityApplies = (fmt = state.exportFmt) => !!brepMode() && !['original', 'usdz', 'png'].includes(fmt);
+const clampQ = (v, lo, hi, d) => (Number.isFinite(v) && v > 0 ? Math.min(hi, Math.max(lo, v)) : d);
+function readQuality() {
+  const num = (id) => parseFloat(String($(id).value).replace(',', '.'));
+  quality = { linear: clampQ(num('#qLin'), 0.001, 10, Q_DEFAULT.linear), angular: clampQ(num('#qAng'), 0.1, 45, Q_DEFAULT.angular) };
+  $('#qLin').value = quality.linear;
+  $('#qAng').value = quality.angular;
+  try { localStorage.setItem('3dv-quality', JSON.stringify(quality)); } catch { /* ignore */ }
+  hideSave(); // a file made with other tolerances is not what is asked now
+  fillFormats();
+}
+$('#qLin').addEventListener('change', readQuality);
+$('#qAng').addEventListener('change', readQuality);
+
+// Parts to export: the visible ones; for exact-geometry files, meshed again at the chosen quality
+// (cached per file and tolerances, so several formats don't mesh again). Hidden parts are matched by instance.
+async function exportSource(fmt) {
+  const hidden = new Set();
+  const groups = new Map();
+  state.parts.forEach((p, i) => {
+    const vis = viewer.meshes[i] ? viewer.meshes[i].visible : true;
+    groups.set(p.group, (groups.get(p.group) || false) || vis);
+  });
+  for (const [g, anyVisible] of groups) if (!anyVisible) hidden.add(g);
+  let parts = state.parts;
+  if (qualityApplies(fmt)) {
+    const key = `${quality.linear}/${quality.angular}`;
+    if (!state.hiRes || state.hiRes.file !== state.file || state.hiRes.key !== key) {
+      const ac = new AbortController();
+      const cancel = () => ac.abort();
+      setBusy(`Meshing at ${quality.linear} mm / ${quality.angular}°…`, cancel);
+      const fine = await remesh(state.file, quality, (msg) => setBusy(msg, cancel), ac.signal);
+      window.__remeshCount = (window.__remeshCount || 0) + 1; // for tools/e2e-features.mjs
+      let all = fine;
+      if (brepMode() === 'mixed') { // keep the tessellated parts, replace the B-rep ones
+        for (const p of fine) p.group += 1e6;
+        all = [...state.parts.filter((p) => p.group < 1e6), ...fine];
+      }
+      state.hiRes = { file: state.file, key, parts: all };
+    }
+    parts = state.hiRes.parts;
+  }
+  const visible = parts.filter((p) => !hidden.has(p.group));
+  return visible.length ? visible : parts;
 }
 
 function updateNote() {
@@ -620,7 +683,12 @@ function updateNote() {
   const src = extOf(state.file && state.file.name);
   let note = notes[state.exportFmt] || '';
   if (state.exportFmt === 'step' && (src === 'step' || src === 'stp')) note += ' Note: the source file is already a STEP file.';
-  if (state.exportFmt === 'step' && estimateSTEPBytes(state.parts) > STEP_WARN_BYTES) {
+  const q = qualityApplies();
+  $('#qualityRow').hidden = !q;
+  if (q) {
+    note += ` The model is meshed again at ${quality.linear} mm / ${quality.angular}° for this export (the view is not affected).` +
+      ' Small values take longer and give much larger files.';
+  } else if (state.exportFmt === 'step' && estimateSTEPBytes(state.parts) > STEP_WARN_BYTES) {
     note += ' This mesh is very dense: the STEP file will be very large.';
   }
   if (state.exportFmt !== 'original' && state.exportFmt !== 'usdz' && viewer.meshes.some((m) => !m.visible)) {
@@ -644,25 +712,28 @@ $('#btnExport').addEventListener('click', async () => {
     shareBlob(state.file, baseName() + (ext ? '.' + ext : ''), state.file.type || 'application/octet-stream');
     return;
   }
-  if (fmt === 'step') {
-    const est = estimateSTEPBytes(parts);
-    if (est > STEP_WARN_BYTES && !confirm(
-      `The STEP file will be about ${fmtBytes(est)} (${nf.format(countTriangles(parts))} triangles).\n` +
-      'A phone may run out of memory. Continue?')) return;
-  }
   const f = exportChoices().find(([k]) => k === fmt)[1];
   hideSave();
-  setBusy('Converting to ' + f.label + '…');
   try {
     if (fmt === 'usdz') {
+      setBusy('Converting to ' + f.label + '…');
       offerSave(await viewer.exportUSDZ(), baseName() + '.usdz', f.mime, 0, fmt);
       return;
     }
-    const visible = parts.filter((_, i) => viewer.meshes[i] ? viewer.meshes[i].visible : true);
-    const res = await exportParts(fmt, visible.length ? visible : parts, baseName());
+    const src = await exportSource(fmt); // may mesh again at the chosen quality (cancellable)
+    if (fmt === 'step') {
+      const est = estimateSTEPBytes(src);
+      setBusy(null);
+      if (est > STEP_WARN_BYTES && !confirm(
+        `The STEP file will be about ${fmtBytes(est)} (${nf.format(countTriangles(src))} triangles).\n` +
+        'A phone may run out of memory. Continue?')) return;
+    }
+    setBusy('Converting to ' + f.label + '…');
+    const res = await exportParts(fmt, src, baseName());
     const blob = new Blob(res.chunks, { type: f.mime });
     offerSave(blob, baseName() + '.' + f.ext, f.mime, res.triangles, fmt);
   } catch (err) {
+    if (err && err.name === 'AbortError') { toast('Cancelled', 'info'); return; }
     console.error(err);
     toast('Conversion failed: ' + (err.message || err));
   } finally {

@@ -118,6 +118,7 @@
   <div id="busy" class="busy" hidden>
     <div class="spinner"></div>
     <div id="busyMsg">Loading…</div>
+    <button id="busyCancel" hidden>Cancel</button>
   </div>
 
   <div id="sheet" class="sheet" hidden>
@@ -181,6 +182,18 @@
           </span>
         </label>
         <div id="fmtList" class="fmt-grid"></div>
+        <!-- exact-geometry files (STEP B-rep, IGES, BREP): mesh quality used for the export -->
+        <div id="qualityRow" class="quality-row" hidden>
+          <span class="name-lbl">Export mesh quality</span>
+          <div class="q-fields">
+            <label class="q-field"><span class="q-lbl">Max deviation</span>
+              <span class="name-field"><input id="qLin" type="text" inputmode="decimal" autocomplete="off" aria-label="Max deviation in mm"><span class="ext">mm</span></span>
+            </label>
+            <label class="q-field"><span class="q-lbl">Max angle</span>
+              <span class="name-field"><input id="qAng" type="text" inputmode="decimal" autocomplete="off" aria-label="Max angle in degrees"><span class="ext">°</span></span>
+            </label>
+          </div>
+        </div>
         <p id="convNote" class="muted small note"></p>
       </div>
       <footer class="dialog-foot">
