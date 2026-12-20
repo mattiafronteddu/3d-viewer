@@ -215,6 +215,43 @@ try {
   }
 
   // ------------------------------------------------------------------ export GLB / 3MF / USDZ and re-open
+  console.log('Nome del file salvato');
+  r = await open(F.assy);
+  const typeName = async (v) => { // clear the field, then type like a user
+    await page.$eval('#fileNameInput', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); e.focus(); });
+    await page.type('#fileNameInput', v);
+  };
+  const nm = () => page.evaluate(() => ({ value: document.getElementById('fileNameInput').value, ext: document.getElementById('fileNameExt').textContent }));
+  await page.click('#btnShare'); await sleep(300);
+  let n = await nm();
+  check(n.value === 'f-assy' && n.ext === '.stp', `nome precompilato: ${n.value}${n.ext}`);
+  await page.click('label:has(input[name="fmt"][value="stl"])');
+  n = await nm();
+  check(n.ext === '.stl', "l'estensione segue il formato: " + n.ext);
+  await typeName('Piastra/A:1 ');
+  await page.click('#btnExport');
+  await page.waitForFunction(() => document.body.dataset.saveReady === '1', { timeout: 60000 });
+  let pn = await page.evaluate(() => window.__app.state.pending.name);
+  check(pn === 'Piastra-A-1.stl', 'conversione con nome nuovo, caratteri non validi sostituiti: ' + pn);
+  await typeName('Piastra B');
+  pn = await page.evaluate(() => ({ p: window.__app.state.pending.name, shown: document.getElementById('saveName').textContent }));
+  check(pn.p === 'Piastra B.stl' && pn.shown === 'Piastra B.stl', 'rinominato dopo la conversione senza riconvertire: ' + pn.p);
+  await page.evaluate(() => { window.__lastShare = null; });
+  await page.click('#btnSave');
+  check((await page.evaluate(() => window.__lastShare)) === 'Piastra B.stl', 'salvato con il nuovo nome');
+  await page.click('label:has(input[name="fmt"][value="original"])');
+  await typeName('copia.stp'); // typed with its extension: not doubled
+  await page.evaluate(() => { window.__lastShare = null; });
+  await page.click('#btnExport');
+  check((await page.evaluate(() => window.__lastShare)) === 'copia.stp', 'file originale condiviso con il nuovo nome: copia.stp');
+  await page.screenshot({ path: join(out, 'f-10-rename.png') });
+  await page.click('#saveClose'); await sleep(100);
+  r = await open(F.cube);
+  await page.click('#btnShare'); await sleep(300);
+  n = await nm();
+  check(n.value === 'f-cube' && n.ext === '.stl', `nuovo file: il nome riparte dal suo (${n.value}${n.ext})`);
+  await page.click('#saveClose'); await sleep(100);
+
   console.log('Export GLB, 3MF, USDZ');
   r = await open(F.assy);
   for (const fmt of ['glb', '3mf', 'usdz']) {

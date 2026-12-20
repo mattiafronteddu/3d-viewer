@@ -486,10 +486,44 @@ $('#btnARExit').addEventListener('click', () => { if (arSession) arSession.end()
 
 // ---------------------------------------------------------------- save / share / convert
 
-function baseName() {
+// Name of the opened file without extension (the default for everything that is saved)
+function originalBase() {
   const n = state.file ? state.file.name : 'model';
   return n.replace(/\.[^.]+$/, '') || 'model';
 }
+
+// ---- file name chosen in the Save / Share dialog (the extension follows the format)
+const nameInput = $('#fileNameInput');
+// characters not allowed in file names on Windows / Android / iOS -> "-"; no leading/trailing dots or spaces
+const cleanName = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 120);
+// a new file starts from its own name; the same file keeps what was typed
+function syncName() {
+  if (state.nameFor !== state.file) { state.nameFor = state.file; nameInput.value = originalBase(); }
+}
+function baseName() {
+  syncName();
+  // a name typed with the extension of the chosen format keeps working ("plate.stl" -> "plate")
+  const ext = currentExt();
+  let n = cleanName(nameInput.value || '');
+  if (ext && n.toLowerCase().endsWith('.' + ext.toLowerCase())) n = n.slice(0, -ext.length - 1);
+  return n || originalBase();
+}
+function currentExt() {
+  if (state.pending) return state.pending.ext;
+  if (state.exportFmt === 'original') return extOf(state.file && state.file.name) || '';
+  const f = exportChoices().find(([k]) => k === state.exportFmt);
+  return f ? f[1].ext : '';
+}
+function showExt() { const e = currentExt(); $('#fileNameExt').textContent = e ? '.' + e : ''; }
+nameInput.addEventListener('input', () => {
+  // a file that is ready to save follows the new name (no need to convert again)
+  if (state.pending) {
+    state.pending.name = baseName() + '.' + state.pending.ext;
+    $('#saveName').textContent = state.pending.name;
+  }
+});
+nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') nameInput.blur(); });
+nameInput.addEventListener('blur', () => { nameInput.value = baseName(); }); // show the cleaned name
 
 // "original" = the opened file as it is; "usdz" is built from the view (main thread); the rest = writers.js
 const SHORT = {
@@ -509,6 +543,7 @@ function exportChoices() {
 function openDialog() {
   closeSheet();
   setTool(null);
+  syncName();
   fillFormats();
   $('#saveDialog').hidden = false;
   overlayOpened();
@@ -588,6 +623,7 @@ function updateNote() {
   // the original file can be shared right away; a conversion needs a second tap (see top of file)
   const f = exportChoices().find(([k]) => k === state.exportFmt);
   $('#btnExport').textContent = state.exportFmt === 'original' ? 'Save / Share' : 'Convert to ' + (SHORT[state.exportFmt] || [f[1].label])[0];
+  showExt();
   // a result from another format is no longer what is selected
   if (state.pending && state.pending.fmt !== state.exportFmt) hideSave();
 }
@@ -596,7 +632,11 @@ $('#btnExport').addEventListener('click', async () => {
   const parts = state.parts;
   if (!parts.length) { toast('Open a file first'); return; }
   const fmt = state.exportFmt;
-  if (fmt === 'original') { shareBlob(state.file, state.file.name, state.file.type || 'application/octet-stream'); return; }
+  if (fmt === 'original') {
+    const ext = extOf(state.file.name);
+    shareBlob(state.file, baseName() + (ext ? '.' + ext : ''), state.file.type || 'application/octet-stream');
+    return;
+  }
   if (fmt === 'step') {
     const est = estimateSTEPBytes(parts);
     if (est > STEP_WARN_BYTES && !confirm(
@@ -641,11 +681,13 @@ function exportParts(format, parts, name) {
 // Result ready: the dialog footer swaps the Convert button for the file and its "Save / Share" button.
 function offerSave(blob, name, mime, triangles, fmt = state.exportFmt) {
   if ($('#saveDialog').hidden) openDialog();
-  state.pending = { blob, name, mime, fmt };
+  const ext = extOf(name);
+  state.pending = { blob, name, mime, fmt, ext };
   $('#saveName').textContent = name;
   $('#saveSize').textContent = fmtBytes(blob.size) + (triangles ? ' · ' + nf.format(triangles) + ' triangles' : '');
   $('#savebar').hidden = false;
   $('#btnExport').hidden = true;
+  showExt();
   document.body.dataset.saveReady = '1';
 }
 
@@ -653,6 +695,7 @@ function hideSave() {
   state.pending = null;
   $('#savebar').hidden = true;
   $('#btnExport').hidden = false;
+  showExt();
   delete document.body.dataset.saveReady;
 }
 

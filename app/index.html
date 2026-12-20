@@ -173,6 +173,13 @@
         <button id="saveClose" class="x" aria-label="Close">×</button>
       </header>
       <div class="dialog-body">
+        <label class="name-row" for="fileNameInput">
+          <span class="name-lbl">File name</span>
+          <span class="name-field">
+            <input id="fileNameInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="File name">
+            <span id="fileNameExt" class="ext">.stp</span>
+          </span>
+        </label>
         <div id="fmtList" class="fmt-grid"></div>
         <p id="convNote" class="muted small note"></p>
       </div>

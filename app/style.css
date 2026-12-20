@@ -263,6 +263,20 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 .dialog-foot .wide[hidden] { display: none; }
 .linkbtn { background: none; border: 0; color: var(--accent); font-size: 14px; padding: 4px; }
 
+.name-row { display: grid; gap: 6px; margin-bottom: 12px; }
+.name-lbl { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-left: 2px; }
+.name-field {
+  display: flex; align-items: center;
+  background: var(--bg); border: 1.5px solid var(--line); border-radius: 12px; padding: 0 12px;
+}
+.name-field:focus-within { border-color: var(--accent); }
+.name-field input {
+  flex: 1; min-width: 0; padding: 12px 0; border: 0; outline: 0; background: none;
+  color: var(--text); font: inherit; font-size: 16px; /* 16px: iOS does not zoom into the field */
+  -webkit-user-select: text; user-select: text;
+}
+.name-field .ext { color: var(--muted); font-size: 16px; padding-left: 2px; white-space: nowrap; }
+
 .fmt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .fmt-grid label {
   position: relative; display: flex; flex-direction: column; gap: 2px;
