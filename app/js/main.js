@@ -885,6 +885,30 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 $('#iosHint').hidden = !(isIOS && !standalone);
 
+// iPhone installed app with a translucent status bar: some iOS versions give the page a height without the
+// status bar (innerHeight = screen − status bar) but draw it from the very top of the screen, so everything
+// anchored at the bottom sits too high by that amount and a gap is left below. Measure the real gap and
+// move the bottom-anchored UI down by it (CSS --ios-shift). Anywhere else it stays 0.
+function fixIOSViewport() {
+  let shift = 0;
+  if (isIOS && standalone) {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top);visibility:hidden;pointer-events:none';
+    document.body.appendChild(probe);
+    const safeTop = probe.getBoundingClientRect().height;
+    probe.remove();
+    const portrait = window.innerHeight >= window.innerWidth;
+    const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+    const gap = full - window.innerHeight;
+    if (safeTop > 0 && gap > 0 && Math.abs(gap - safeTop) <= 6) shift = gap;
+    window.__iosViewport = { safeTop, full, innerHeight: window.innerHeight, shift }; // diagnostics
+  }
+  document.documentElement.style.setProperty('--ios-shift', shift + 'px');
+}
+fixIOSViewport();
+window.addEventListener('resize', () => requestAnimationFrame(fixIOSViewport));
+window.addEventListener('orientationchange', () => setTimeout(fixIOSViewport, 300));
+
 // ---------------------------------------------------------------- files shared from other apps (Android)
 // The service worker parks the shared file in a cache and reopens the app with ?shared=1.
 
@@ -932,5 +956,6 @@ if ('serviceWorker' in navigator && window.isSecureContext && !local) {
   });
 }
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || 'dev';
+$('#appVer').textContent = 'Version ' + APP_VERSION;
 
 window.__app = { state, viewer, openFile, openRecent, renderRecent }; // for tools/e2e.mjs

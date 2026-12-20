@@ -12,6 +12,7 @@
   --top-h: 48px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
+  --ios-shift: 0px; /* set by main.js: fixes the iPhone app sitting too high (see fixIOSViewport) */
   color-scheme: dark;
 }
 
@@ -67,7 +68,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #viewport {
   position: fixed;
   top: calc(var(--top-h) + var(--safe-t));
-  bottom: calc(var(--bar-h) + var(--safe-b));
+  bottom: calc(var(--bar-h) + var(--safe-b) - var(--ios-shift));
   left: 0; right: 0;
   touch-action: none;
 }
@@ -77,7 +78,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .empty {
   position: fixed;
   top: calc(var(--top-h) + var(--safe-t));
-  bottom: calc(var(--bar-h) + var(--safe-b));
+  bottom: calc(var(--bar-h) + var(--safe-b) - var(--ios-shift));
   left: 0; right: 0;
   display: flex; align-items: safe center; justify-content: center;
   padding: 16px;
@@ -94,7 +95,7 @@ body:not([data-state="empty"]) .empty { display: none; }
 
 /* ---- busy overlay */
 .busy {
-  position: fixed; inset: 0;
+  position: fixed; inset: 0 0 calc(0px - var(--ios-shift)) 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
   background: rgba(13, 17, 23, 0.72);
   z-index: 38; /* above the Save / Share dialog (35): progress and Cancel stay visible */
@@ -111,7 +112,7 @@ body:not([data-state="empty"]) .empty { display: none; }
 
 /* ---- bottom bar */
 #bottombar {
-  position: fixed; inset: auto 0 0 0;
+  position: fixed; inset: auto 0 calc(0px - var(--ios-shift)) 0;
   height: calc(var(--bar-h) + var(--safe-b));
   padding-bottom: var(--safe-b);
   display: grid; grid-template-columns: repeat(5, 1fr);
@@ -130,7 +131,7 @@ body:not([data-state="empty"]) .empty { display: none; }
 /* ---- sliding sheet */
 .sheet {
   position: fixed; left: 0; right: 0;
-  bottom: calc(var(--bar-h) + var(--safe-b));
+  bottom: calc(var(--bar-h) + var(--safe-b) - var(--ios-shift));
   max-height: 58vh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -176,7 +177,7 @@ body:not([data-state="empty"]) .empty { display: none; }
   position: fixed;
   left: 50%; transform: translateX(-50%);
   width: min(calc(100% - 20px), 520px);
-  bottom: calc(var(--bar-h) + var(--safe-b) + 10px);
+  bottom: calc(var(--bar-h) + var(--safe-b) + 10px - var(--ios-shift));
   display: grid; grid-template-columns: repeat(7, 1fr);
   padding: 3px; gap: 2px;
   background: rgba(31, 38, 48, 0.88);
@@ -233,7 +234,7 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 
 /* ---- Save / Share dialog */
 .dialog-backdrop {
-  position: fixed; inset: 0; z-index: 35;
+  position: fixed; inset: 0 0 calc(0px - var(--ios-shift)) 0; z-index: 35;
   display: flex; align-items: center; justify-content: center;
   padding: calc(12px + var(--safe-t)) 12px calc(12px + var(--safe-b));
   background: rgba(5, 8, 12, 0.6);
@@ -326,7 +327,7 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 
 /* ---- AR overlay (Android WebXR dom-overlay) */
 .ar-overlay {
-  position: fixed; inset: 0; z-index: 50; pointer-events: none;
+  position: fixed; inset: 0 0 calc(0px - var(--ios-shift)) 0; z-index: 50; pointer-events: none;
   display: flex; flex-direction: column; justify-content: space-between; align-items: center;
   padding: calc(16px + var(--safe-t)) 16px calc(24px + var(--safe-b));
 }
@@ -413,3 +414,6 @@ body:not([data-state="loaded"]) .card { display: none; }
 .recent-list .rn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
 .recent-list .rm { color: var(--muted); font-size: 12px; }
 .recent-list .del { background: none; border: 0; color: var(--muted); font-size: 18px; padding: 6px 10px; }
+
+/* app version on the start screen (tells which version a phone is running) */
+.app-ver { margin: 22px 0 0 !important; font-size: 11px; color: var(--muted); opacity: 0.7; }
