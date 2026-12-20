@@ -1,33 +1,34 @@
 # 3D Viewer
 
-Web app (PWA) per iPhone e Android che apre file 3D in anteprima, li misura e li converte tra formati.
-Gira tutta nel browser del telefono, senza server: si installa da Safari con "Aggiungi a Home" (iPhone)
-o con il pulsante "Install the app" (Android, Chrome).
+A web app (PWA) for iPhone and Android to preview, measure and convert 3D files.
+Everything runs in the phone's browser, with no server: install it from Safari with "Add to Home Screen" (iPhone)
+or with the "Install the app" button (Android, Chrome).
 
 **App:** https://mattiafronteddu.github.io/3d-viewer/
 
-- **Apre:** STEP (B-rep e tessellato AP242), IGES, BREP, STL, OBJ, PLY, glTF/GLB, 3MF
-- **Esporta:** STEP AP214 (da mesh, con colori), STL binario/ASCII, OBJ, PLY, GLB, 3MF, USDZ
-- **Strumenti:** albero dell'assieme, selezione e isolamento, vista esplosa, sezione, misure (distanza, angolo, diametro), AR su iPhone, file recenti, link alla vista
+- **Opens:** STEP (B-rep and AP242 tessellated), IGES, BREP, STL, OBJ, PLY, glTF/GLB, 3MF
+- **Exports:** STEP AP214 (from meshes, with colours), binary/ASCII STL, OBJ, PLY, GLB, 3MF, USDZ, with an adjustable mesh quality (linear and angular deviation) for exact-geometry files
+- **Tools:** assembly tree, selection and isolation, exploded view, section plane, measurements (distance, angle, hole diameter and axis, distance between axes), AR (iPhone and Android), recent files, links to a view
 
-## Sviluppo
+## Development
 
 ```
 npm install
-npm run build      # copia three.js e OpenCascade in app/vendor, genera le icone
-npm test           # test dei writer e del lettore STEP tessellato
-npm start          # http://localhost:8080 (+ indirizzo per l'iPhone sulla stessa Wi-Fi)
-npm run e2e        # test in Chrome/Edge headless con viewport iPhone, screenshot in test-out/
-npm run e2e:android  # gli stessi test come Pixel 7 (Android)
+npm run build        # copies three.js and OpenCascade to app/vendor, generates the icons
+npm test             # tests of the writers and of the tessellated STEP reader
+npm start            # http://localhost:8080 (+ the address to open it from a phone on the same Wi-Fi)
+npm run e2e          # browser tests in headless Chrome/Edge with an iPhone viewport, screenshots in test-out/
+npm run e2e:android  # the same tests as a Pixel 7 (Android)
 ```
 
-## Pubblicazione
+## Deployment
 
-A ogni push su `main` il workflow `.github/workflows/pages.yml` esegue build e test e pubblica `app/`
-su GitHub Pages. Da impostare una volta: *Settings → Pages → Source: GitHub Actions*.
+Every push to `main` runs the `.github/workflows/pages.yml` workflow: build, tests, then `app/` is published
+to GitHub Pages. The version is the commit id, so installed apps update by themselves.
+One-time setup: *Settings → Pages → Source: GitHub Actions*.
 
-Lo stato del lavoro e le decisioni di progetto sono in [HANDOFF.md](HANDOFF.md).
+Work status and design decisions are in [HANDOFF.md](HANDOFF.md) (in Italian).
 
-## Librerie
+## Libraries
 
-[three.js](https://threejs.org) (MIT) e [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1, basato su OpenCascade).
+[three.js](https://threejs.org) (MIT) and [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1, based on OpenCascade).
