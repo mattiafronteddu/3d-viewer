@@ -601,6 +601,7 @@ function fillFormats() {
 function updateNote() {
   const notes = {
     original: 'Save or share the file as it is, without conversion.',
+    png: 'Screenshot of the current view (PNG). Choose a format above to save the model instead.',
     step: 'Each triangle becomes a planar face (faceted B-rep). Closed mesh = solid, open mesh = surface. Colours are kept.',
     stl: 'The most widely supported format. No colours.',
     stla: 'Text STL: about 5 times larger than binary.',
@@ -622,7 +623,7 @@ function updateNote() {
   $('#convNote').textContent = note;
   // the original file can be shared right away; a conversion needs a second tap (see top of file)
   const f = exportChoices().find(([k]) => k === state.exportFmt);
-  $('#btnExport').textContent = state.exportFmt === 'original' ? 'Save / Share' : 'Convert to ' + (SHORT[state.exportFmt] || [f[1].label])[0];
+  $('#btnExport').textContent = state.exportFmt === 'original' || !f ? 'Save / Share' : 'Convert to ' + (SHORT[state.exportFmt] || [f[1].label])[0];
   showExt();
   // a result from another format is no longer what is selected
   if (state.pending && state.pending.fmt !== state.exportFmt) hideSave();
@@ -680,7 +681,9 @@ function exportParts(format, parts, name) {
 
 // Result ready: the dialog footer swaps the Convert button for the file and its "Save / Share" button.
 function offerSave(blob, name, mime, triangles, fmt = state.exportFmt) {
-  if ($('#saveDialog').hidden) openDialog();
+  // the dialog must describe what is ready: a screenshot ('png') selects no format tile
+  state.exportFmt = fmt;
+  if ($('#saveDialog').hidden) openDialog(); else fillFormats();
   const ext = extOf(name);
   state.pending = { blob, name, mime, fmt, ext };
   $('#saveName').textContent = name;

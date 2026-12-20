@@ -219,6 +219,7 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 }
 .savebar[hidden] { display: none; }
 .savebar > div { flex: 1; min-width: 0; }
+.savebar > button { flex: none; }
 .save-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 
 .toast {
@@ -256,7 +257,8 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 .dialog-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px 4px; }
 .dialog-body .note { margin: 10px 4px 4px; min-height: 2.6em; }
 .dialog-foot {
-  display: grid; gap: 8px; padding: 10px 14px 14px;
+  display: grid; grid-template-columns: minmax(0, 1fr); /* lets a long file name shrink with "…" */
+  gap: 8px; padding: 10px 14px 14px;
   border-top: 1px solid var(--line); background: var(--bg2);
 }
 .dialog-foot .wide { margin-top: 0; padding: 13px; font-size: 16px; }

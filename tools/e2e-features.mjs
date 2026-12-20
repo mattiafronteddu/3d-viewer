@@ -252,6 +252,32 @@ try {
   check(n.value === 'f-cube' && n.ext === '.stl', `nuovo file: il nome riparte dal suo (${n.value}${n.ext})`);
   await page.click('#saveClose'); await sleep(100);
 
+  // screenshot with a long name: the popup must say it is the screenshot and keep its button inside
+  await page.click('[data-tab="display"]'); await sleep(400);
+  await page.click('#btnShot');
+  await page.waitForFunction(() => document.body.dataset.saveReady === '1');
+  await sleep(300);
+  await typeName('AUTOMAT-M-018.6- Screwdriver fixing plate_v4 with a much longer name for the test');
+  const shot = await page.evaluate(() => {
+    const d = document.querySelector('#saveDialog .dialog').getBoundingClientRect();
+    const b = document.getElementById('btnSave').getBoundingClientRect();
+    return {
+      checked: document.querySelector('input[name="fmt"]:checked')?.value || null,
+      note: document.getElementById('convNote').textContent,
+      ext: document.getElementById('fileNameExt').textContent,
+      name: window.__app.state.pending.name,
+      inside: b.left >= d.left && b.right <= d.right + 0.5 && b.width > 60,
+    };
+  });
+  check(shot.checked === null && shot.note.startsWith('Screenshot') && shot.ext === '.png' && shot.name.endsWith('.png'),
+    `screenshot: nessun formato selezionato, nota "${shot.note.slice(0, 30)}…", ${shot.ext}`);
+  check(shot.inside, 'nome lungo: il pulsante Save / Share resta dentro il popup');
+  await page.screenshot({ path: join(out, 'f-11-screenshot-dialog.png') });
+  await page.click('label:has(input[name="fmt"][value="step"])');
+  const after = await page.evaluate(() => ({ ready: !document.getElementById('savebar').hidden, ext: document.getElementById('fileNameExt').textContent, btn: document.getElementById('btnExport').textContent }));
+  check(!after.ready && after.ext === '.step' && after.btn === 'Convert to STEP', 'scegliendo un formato lo screenshot sparisce: ' + after.btn);
+  await page.click('#saveClose'); await sleep(100);
+
   console.log('Export GLB, 3MF, USDZ');
   r = await open(F.assy);
   for (const fmt of ['glb', '3mf', 'usdz']) {
