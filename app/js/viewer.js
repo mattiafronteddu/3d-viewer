@@ -1,9 +1,20 @@
-// three.js viewer: orbit/pinch, standard views, edges, wireframe, Z/Y up, looks (CAD / metal / plastic)
-// with environment reflections and a soft ground shadow, tap-to-select, exploded view, section plane
-// with coloured caps, measurements (distance / angle / diameter) and USDZ export for AR Quick Look.
+// three.js viewer: orbit/pinch, standard views, perspective / orthographic camera, edges, wireframe,
+// Z/Y up, looks (CAD / metal / plastic) with environment reflections and a soft ground shadow, X-ray and
+// colour by part, tap-to-select (BVH-accelerated), exploded view, section plane (X/Y/Z or any direction,
+// e.g. a hole axis) with coloured caps, measurements (distance / angle / diameter), notes pinned to the
+// model, problem-edge overlay, screenshots with labels and USDZ export for AR Quick Look.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+
+// Spatial index (BVH) for ray casts: picking and measuring stay instant on meshes with millions of triangles.
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
 const DEFAULT_COLOR = [0.72, 0.74, 0.78];
 const ALUMINIUM = [0.80, 0.81, 0.83];
@@ -42,8 +53,12 @@ export class Viewer {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
+    // two cameras: perspective (default) and orthographic (no perspective, like CAD drawings)
+    this.perspCamera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
+    this.orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
+    this.camera = this.perspCamera;
     this.camera.position.set(100, 80, 100);
+    this.orthoHalfH = 1; // half height of the orthographic view, in mm
 
     // image-based lighting for reflections + a head light that follows the camera
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -51,10 +66,12 @@ export class Viewer {
     pmrem.dispose();
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x404650, 0.55);
     this.scene.add(this.hemi);
-    this.headLight = new THREE.DirectionalLight(0xffffff, 0.9);
-    this.camera.add(this.headLight);
-    this.headLight.position.set(0.5, 1, 0.3);
-    this.scene.add(this.camera);
+    for (const cam of [this.perspCamera, this.orthoCamera]) {
+      const light = new THREE.DirectionalLight(0xffffff, 0.9);
+      light.position.set(0.5, 1, 0.3);
+      cam.add(light);
+      this.scene.add(cam);
+    }
 
     this.root = new THREE.Group(); // model coordinates (mm), rotated for Z-up models
     this.scene.add(this.root);
@@ -62,6 +79,12 @@ export class Viewer {
     this.root.rotation.x = -Math.PI / 2;
     this.overlay = new THREE.Group(); // measurements, in world coordinates
     this.scene.add(this.overlay);
+    this.modelOverlay = new THREE.Group(); // problem edges, centre of mass: model coordinates (inside root)
+    this.root.add(this.modelOverlay);
+    this.xray = false;
+    this.colorByPart = false;
+    this.notes = []; // { id, text, group, local: Vector3 (model coords, before explode), dot, item }
+    this.pickOnce = null; // callback(hit) for the next tap (e.g. choosing a hole for the section)
 
     this.showEdges = false;
     this.wireframe = false;
@@ -122,8 +145,45 @@ export class Viewer {
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = w + 'px';
     this.renderer.domElement.style.height = h + 'px';
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.perspCamera.aspect = w / h;
+    this.perspCamera.updateProjectionMatrix();
+    this.updateOrthoFrustum();
+    if (this.problemLines) this.problemLines.material.resolution.set(w, h);
+    this.dirty = true;
+  }
+
+  updateOrthoFrustum() {
+    const aspect = (this.container.clientWidth || 1) / (this.container.clientHeight || 1);
+    const c = this.orthoCamera, hh = this.orthoHalfH;
+    c.left = -hh * aspect; c.right = hh * aspect; c.top = hh; c.bottom = -hh;
+    c.updateProjectionMatrix();
+  }
+
+  // 'persp' | 'ortho'. Keeps the view: same direction, same target, about the same framing.
+  setProjection(kind) {
+    const toOrtho = kind === 'ortho';
+    if (toOrtho === (this.camera === this.orthoCamera)) return;
+    const from = this.camera, to = toOrtho ? this.orthoCamera : this.perspCamera;
+    const target = this.controls.target;
+    const dir = from.position.clone().sub(target).normalize();
+    const radius = this.box().getSize(new THREE.Vector3()).length() / 2 || 1;
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.perspCamera.fov / 2));
+    if (toOrtho) {
+      // the visible height at the target stays the same
+      this.orthoHalfH = (from.position.distanceTo(target) * tanV) / (from.zoom || 1);
+      to.position.copy(target).addScaledVector(dir, radius * 4);
+      to.near = 0.001; to.far = radius * 12; to.zoom = 1;
+      this.updateOrthoFrustum();
+    } else {
+      const dist = (this.orthoHalfH / (from.zoom || 1)) / tanV;
+      to.position.copy(target).addScaledVector(dir, dist);
+      to.near = Math.max(radius / 1000, 1e-5); to.far = dist + radius * 60;
+      to.updateProjectionMatrix();
+    }
+    to.quaternion.copy(from.quaternion);
+    this.camera = to;
+    this.controls.object = to;
+    this.controls.update();
     this.dirty = true;
   }
 
@@ -131,20 +191,25 @@ export class Viewer {
 
   clear() {
     this.clearMeasures();
+    clearTimeout(this.bvhTimer);
     for (const m of this.meshes) {
+      if (m.geometry.boundsTree) m.geometry.disposeBoundsTree();
       m.geometry.dispose();
       m.material.dispose();
       if (m.userData.edges) { m.userData.edges.geometry.dispose(); m.userData.edges.material.dispose(); }
       m.userData.cap.material.dispose();
     }
-    this.root.clear();
+    for (const m of this.meshes) this.root.remove(m);
+    this.setProblemSegments(null);
+    this.setMarker(null);
     this.meshes = [];
     this.selected = null;
     this.explodeT = 0;
     this.dirty = true;
   }
 
-  setParts(parts) {
+  // opts.keepView: replace the meshes (e.g. after a repair) without moving the camera
+  setParts(parts, opts = {}) {
     this.clear();
     let triangles = 0;
     parts.forEach((p, i) => {
@@ -190,12 +255,23 @@ export class Viewer {
     this.modelBox = new THREE.Box3();
     for (const m of this.meshes) this.modelBox.union(m.geometry.boundingBox);
     this.prepareExplode();
-    this.showEdges = triangles <= EDGE_AUTO_LIMIT;
+    if (!opts.keepView) this.showEdges = triangles <= EDGE_AUTO_LIMIT;
     this.applyLook();
     this.applyEdges();
     this.applySection();
     this.updateShadow();
-    this.setView('iso');
+    this.updateNotes();
+    if (!opts.keepView) this.setView('iso');
+    this.dirty = true;
+    // build the ray-cast index in the background, one mesh at a time, so the first tap is already fast
+    const queue = this.meshes.slice().sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count);
+    const step = () => {
+      const m = queue.shift();
+      if (!m) return;
+      if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();
+      this.bvhTimer = setTimeout(step, 0);
+    };
+    this.bvhTimer = setTimeout(step, 300);
   }
 
   // World-space bounding box of the visible meshes.
@@ -254,13 +330,31 @@ export class Viewer {
 
   setLook(look) { if (LOOKS[look]) { this.look = look; this.applyLook(); } }
 
+  // X-ray: everything see-through, except the selected parts (they stay solid: a part inside an assembly)
+  setXray(on) { this.xray = on; this.applyLook(); }
+  // one distinct colour per instance instead of the file's colours
+  setColorByPart(on) { this.colorByPart = on; this.applyLook(); }
+
   applyLook() {
     const L = LOOKS[this.look];
+    const groups = [...new Set(this.meshes.map((m) => m.userData.group))];
+    const gIndex = new Map(groups.map((g, i) => [g, i]));
+    const tmp = new THREE.Color();
     for (const m of this.meshes) {
       const u = m.userData;
       let c = u.vertexColors ? [1, 1, 1] : u.color || DEFAULT_COLOR;
       if (this.look === 'metal' && !u.color && !u.vertexColors) c = ALUMINIUM;
+      if (this.colorByPart) {
+        tmp.setHSL(((gIndex.get(u.group) * 0.618034) % 1), 0.55, 0.58, THREE.SRGBColorSpace); // golden-angle hues
+        const s = tmp.getRGB({}, THREE.SRGBColorSpace);
+        c = [s.r, s.g, s.b];
+      }
+      m.material.vertexColors = u.vertexColors && !this.colorByPart;
       m.material.color.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+      const solid = !this.xray || (this.selected && this.selected.has(u.group));
+      m.material.transparent = !solid;
+      m.material.opacity = solid ? 1 : 0.22;
+      m.material.depthWrite = solid;
       m.material.metalness = L.metalness;
       m.material.roughness = L.roughness;
       m.material.envMapIntensity = L.env;
@@ -324,6 +418,12 @@ export class Viewer {
   }
 
   tap(clientX, clientY) {
+    if (this.pickOnce) { // a tool asked for the next tap (choose a hole, place a note…)
+      const cb = this.pickOnce;
+      const hit = this.pick(clientX, clientY);
+      if (hit) { this.pickOnce = null; cb(hit); }
+      return;
+    }
     if (this.measureMode) { this.measureTap(clientX, clientY); return; }
     const hit = this.pick(clientX, clientY);
     this.select(hit ? [hit.object.userData.group] : null);
@@ -335,8 +435,13 @@ export class Viewer {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.meshes.filter((m) => m.visible), false);
+    const vis = this.meshes.filter((m) => m.visible);
+    for (const m of vis) if (!m.geometry.boundsTree) m.geometry.computeBoundsTree(); // not built yet: now
     const planes = this.clipPlanes();
+    // without a section the first hit is enough (much faster); with a section the hidden half must be skipped
+    this.raycaster.firstHitOnly = planes.length === 0;
+    const hits = this.raycaster.intersectObjects(vis, false);
+    hits.sort((a, b) => a.distance - b.distance);
     return hits.find((h) => planes.every((p) => p.distanceToPoint(h.point) >= -1e-6)) || null;
   }
 
@@ -392,21 +497,52 @@ export class Viewer {
 
   // ------------------------------------------------------------------ section
 
-  // axis: 'x' | 'y' | 'z' (model axes) or null; t: 0..1 across the model; flip: keep the other side
+  // axis: 'x' | 'y' | 'z' (model axes), 'custom' (this.section.normal, model coords) or null;
+  // t: 0..1 across the model along the plane's normal; flip: keep the other side
   setSection(axis, t = this.section.t, flip = this.section.flip) {
-    this.section = { axis, t, flip };
+    this.section = { ...this.section, axis, t, flip };
     this.applySection();
+  }
+
+  // A plane of any direction (model coordinates) through `point`: returns the slider value (0..1) that puts
+  // the plane exactly through that point, e.g. through the axis of a hole.
+  setSectionPlane(normal, point) {
+    const n = normal.clone().normalize();
+    const { lo, hi } = this.extentAlong(n);
+    const t = hi > lo ? THREE.MathUtils.clamp((n.dot(point) - lo) / (hi - lo), 0, 1) : 0.5;
+    this.section = { axis: 'custom', normal: n, t, flip: this.section.flip };
+    this.applySection();
+    return t;
+  }
+
+  // range of n·p over the model box (model coordinates)
+  extentAlong(n) {
+    const b = this.modelBox;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      const d = n.x * (i & 1 ? b.max.x : b.min.x) + n.y * (i & 2 ? b.max.y : b.min.y) + n.z * (i & 4 ? b.max.z : b.min.z);
+      lo = Math.min(lo, d); hi = Math.max(hi, d);
+    }
+    return { lo, hi };
   }
 
   clipPlanes() {
     if (!this.section.axis || !this.modelBox) return [];
-    const k = { x: 0, y: 1, z: 2 }[this.section.axis];
-    const n = new THREE.Vector3().setComponent(k, this.section.flip ? 1 : -1);
-    const lo = this.modelBox.min.getComponent(k), hi = this.modelBox.max.getComponent(k);
+    const n = this.section.axis === 'custom'
+      ? this.section.normal.clone()
+      : new THREE.Vector3().setComponent({ x: 0, y: 1, z: 2 }[this.section.axis], 1);
+    const { lo, hi } = this.extentAlong(n);
     const pos = lo + (hi - lo) * this.section.t;
-    const plane = new THREE.Plane(n, this.section.flip ? -pos : pos); // keeps n·p + d >= 0
+    // keeps n·p <= pos (or >= pos when flipped): THREE.Plane keeps normal·p + constant >= 0
+    const plane = this.section.flip ? new THREE.Plane(n, -pos) : new THREE.Plane(n.clone().negate(), pos);
     this.root.updateMatrixWorld(true);
     return [plane.applyMatrix4(this.root.matrixWorld)];
+  }
+
+  // Model-space direction the camera looks from (target -> camera), for planes that should face the viewer.
+  viewDirModel() {
+    const d = this.camera.position.clone().sub(this.controls.target).normalize();
+    return this.toModelDir(d);
   }
 
   applySection() {
@@ -761,24 +897,45 @@ export class Viewer {
     return this.line(pts);
   }
 
-  label(text, world) {
+  // Screen labels: kind 'measure' (orange value), 'note' (numbered pin with text), 'marker' (centre of mass).
+  // `world` is fixed; `getWorld()` is used for labels that follow the model (notes, marker).
+  label(text, world, kind = 'measure', getWorld = null, number = null) {
     const el = document.createElement('div');
-    el.className = 'vlabel';
-    el.textContent = text;
+    el.className = kind === 'measure' ? 'vlabel' : kind === 'note' ? 'vnote' : 'vmarker';
+    if (number !== null) {
+      const b = document.createElement('b');
+      b.textContent = number;
+      el.append(b, document.createTextNode(text ? ' ' + text : ''));
+    } else el.textContent = text;
     this.labelLayer.appendChild(el);
-    const item = { el, world };
+    const item = { el, world, getWorld, kind, text, number };
     this.labels.push(item);
     this.dirty = true;
     return item;
   }
 
-  updateLabels() {
+  removeLabel(item) {
+    if (!item) return;
+    item.el.remove();
+    this.labels = this.labels.filter((x) => x !== item);
+    this.dirty = true;
+  }
+
+  // screen position (CSS px in the viewport) of a label, or null when behind the camera
+  labelScreen(item) {
     const w = this.container.clientWidth, h = this.container.clientHeight;
-    for (const { el, world } of this.labels) {
-      const s = world.clone().project(this.camera);
-      const off = s.z > 1;
-      el.style.display = off ? 'none' : '';
-      el.style.transform = `translate(${((s.x + 1) / 2) * w}px, ${((1 - s.y) / 2) * h}px) translate(-50%, -140%)`;
+    const p = (item.getWorld ? item.getWorld() : item.world).clone().project(this.camera);
+    if (p.z > 1 || p.z < -1) return null;
+    return [((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h];
+  }
+
+  updateLabels() {
+    for (const item of this.labels) {
+      const s = this.labelScreen(item);
+      item.el.style.display = s ? '' : 'none';
+      if (!s) continue;
+      const lift = item.kind === 'measure' ? '-140%' : item.kind === 'note' ? '-100%' : '-50%';
+      item.el.style.transform = `translate(${s[0]}px, ${s[1]}px) translate(-50%, ${lift})`;
     }
   }
 
@@ -792,12 +949,75 @@ export class Viewer {
     this.clearPending();
     for (const m of this.measures) {
       for (const o of m.objects) { this.overlay.remove(o); o.geometry.dispose(); o.material.dispose(); }
-      if (m.el) m.el.el.remove();
+      if (m.el) this.removeLabel(m.el);
     }
     this.measures = [];
-    this.labels = [];
-    this.labelLayer.textContent = '';
     if (this.measureMode && this.onMeasure) this.onMeasure(this.measureHint());
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ notes (pins with a text)
+  // A note is stuck to a part: stored in model coordinates (before the exploded view) with its instance,
+  // so it follows the part when the assembly is exploded. { id, text, group, local: [x, y, z] }
+
+  noteWorld(n) {
+    const p = new THREE.Vector3().fromArray(n.local);
+    const off = this.explodeDir && this.explodeDir.get(n.group);
+    if (off) p.addScaledVector(off, this.explodeT * 1.2);
+    this.root.updateMatrixWorld(true);
+    return this.root.localToWorld(p);
+  }
+
+  // the note's anchor from a hit: model coordinates without the explode offset
+  noteFromHit(hit, text) {
+    const m = hit.object;
+    const local = this.root.worldToLocal(hit.point.clone()).sub(m.position); // undo the explode offset
+    return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, group: m.userData.group, local: local.toArray().map((x) => +x.toFixed(4)) };
+  }
+
+  setNotes(list) {
+    // every note pin goes, also those of notes already taken out of this.notes by the caller
+    for (const l of this.labels.filter((x) => x.kind === 'note')) this.removeLabel(l);
+    this.notes = (list || []).map(({ id, text, group, local }) => ({ id, text, group, local }));
+    this.updateNotes();
+  }
+
+  updateNotes() {
+    this.notes.forEach((n, i) => {
+      if (n.item) this.removeLabel(n.item);
+      n.item = this.label(n.text, null, 'note', () => this.noteWorld(n), i + 1);
+    });
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ overlays: problem edges, marker
+
+  // open edges found by the mesh check (model coordinates, as line segments), drawn in red over the model
+  setProblemSegments(seg) {
+    if (this.problemLines) {
+      this.modelOverlay.remove(this.problemLines);
+      this.problemLines.geometry.dispose(); this.problemLines.material.dispose();
+      this.problemLines = null;
+    }
+    if (seg && seg.length) {
+      // thick lines (plain WebGL lines are always 1 px: too thin to spot on a phone)
+      const g = new LineSegmentsGeometry().setPositions(seg);
+      const mat = new LineMaterial({ color: 0xff3b30, linewidth: 4, depthTest: false });
+      mat.resolution.set(this.container.clientWidth, this.container.clientHeight);
+      this.problemLines = new LineSegments2(g, mat);
+      this.problemLines.renderOrder = 30;
+      this.modelOverlay.add(this.problemLines);
+    }
+    this.dirty = true;
+  }
+
+  // a marker at a point in model coordinates (centre of mass), with a short label
+  setMarker(point, text = 'CoG') {
+    if (this.markerLabel) { this.removeLabel(this.markerLabel); this.markerLabel = null; }
+    if (point) {
+      const p = new THREE.Vector3().fromArray(point);
+      this.markerLabel = this.label('⊕ ' + text, null, 'marker', () => { this.root.updateMatrixWorld(true); return this.root.localToWorld(p.clone()); });
+    }
     this.dirty = true;
   }
 
@@ -847,11 +1067,34 @@ export class Viewer {
     const target = center.clone()
       .addScaledVector(right, (minX + maxX) / 2)
       .addScaledVector(camUp, (minY + maxY) / 2);
-    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    const tanH = tanV * this.camera.aspect;
     // UI floating over the model (tool cards on top, view bar at the bottom): fit in the free band
     const h = this.container.clientHeight || 1;
     const free = Math.max(0.3, (h - this.insets.top - this.insets.bottom) / h);
+    const radius0 = b.getSize(new THREE.Vector3()).length() / 2 || 1;
+    if (this.camera === this.orthoCamera) {
+      // orthographic: the frustum height is what has to fit (no distance involved)
+      const aspect = (this.container.clientWidth || 1) / h;
+      let halfH = 0;
+      for (const p of corners) {
+        const q = p.clone().sub(target);
+        halfH = Math.max(halfH, Math.abs(q.dot(camUp)) / free, Math.abs(q.dot(right)) / aspect);
+      }
+      halfH = (halfH || 1) * 1.06;
+      target.addScaledVector(camUp, ((this.insets.top - this.insets.bottom) / h) * halfH);
+      this.orthoHalfH = halfH;
+      this.orthoCamera.zoom = 1;
+      this.updateOrthoFrustum();
+      this.orthoCamera.near = 0.001;
+      this.orthoCamera.far = radius0 * 12;
+      this.orthoCamera.position.copy(target).addScaledVector(dir, radius0 * 4);
+      this.orthoCamera.updateProjectionMatrix();
+      this.controls.target.copy(target);
+      this.controls.update();
+      this.dirty = true;
+      return;
+    }
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const tanH = tanV * this.camera.aspect;
     const tanVfree = tanV * free;
     let dist = 0;
     for (const p of corners) {
@@ -892,7 +1135,9 @@ export class Viewer {
   // Camera state for view links (world coordinates; the up axis is part of it).
   getViewState() {
     const r = (v) => v.toArray().map((x) => +x.toPrecision(6));
-    return { up: this.upAxis, pos: r(this.camera.position), target: r(this.controls.target) };
+    const s = { up: this.upAxis, pos: r(this.camera.position), target: r(this.controls.target) };
+    if (this.camera === this.orthoCamera) { s.ortho = +(this.orthoHalfH / this.orthoCamera.zoom).toPrecision(6); }
+    return s;
   }
 
   setViewState(s) {
@@ -904,12 +1149,21 @@ export class Viewer {
       this.applySection();
       this.updateShadow();
     }
+    this.setProjection(s.ortho ? 'ortho' : 'persp');
     this.camera.position.fromArray(s.pos);
     this.controls.target.fromArray(s.target);
     this.standardView = false;
     const radius = this.box().getSize(new THREE.Vector3()).length() / 2 || 1;
-    this.camera.near = Math.max(radius / 1000, 1e-5);
-    this.camera.far = this.camera.position.distanceTo(this.controls.target) + radius * 60;
+    if (s.ortho) {
+      this.orthoHalfH = s.ortho;
+      this.orthoCamera.zoom = 1;
+      this.updateOrthoFrustum();
+      this.orthoCamera.near = 0.001;
+      this.orthoCamera.far = this.camera.position.distanceTo(this.controls.target) + radius * 12;
+    } else {
+      this.camera.near = Math.max(radius / 1000, 1e-5);
+      this.camera.far = this.camera.position.distanceTo(this.controls.target) + radius * 60;
+    }
     this.camera.updateProjectionMatrix();
     this.controls.update();
     if (this.onViewChange) this.onViewChange(null);
@@ -924,9 +1178,54 @@ export class Viewer {
   }
 
   // Synchronous PNG of the current view: usable inside a tap, where iOS still allows the share sheet.
+  // The on-screen labels (measurements, notes, centre of mass) are drawn into the image too.
   screenshotNow() {
     this.renderer.render(this.scene, this.camera);
-    const url = this.renderer.domElement.toDataURL('image/png');
+    const gl = this.renderer.domElement;
+    const cv = document.createElement('canvas');
+    cv.width = gl.width; cv.height = gl.height;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(gl, 0, 0);
+    const k = gl.width / (this.container.clientWidth || 1); // CSS px -> image px
+    const STYLE = {
+      measure: { bg: '#ffb020', fg: '#1a1300', lift: 1.4 },
+      note: { bg: '#ffffff', fg: '#111827', lift: 1.0 },
+      marker: { bg: '#a855f7', fg: '#ffffff', lift: 0.5 },
+    };
+    ctx.textBaseline = 'middle';
+    for (const item of this.labels) {
+      const s = this.labelScreen(item);
+      if (!s) continue;
+      const st = STYLE[item.kind] || STYLE.measure;
+      ctx.font = `700 ${13 * k}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+      const num = item.number !== null && item.number !== undefined ? String(item.number) : '';
+      const text = item.text || '';
+      const numW = num ? ctx.measureText(num).width + 10 * k : 0;
+      ctx.font = `${item.kind === 'measure' ? 700 : 500} ${13 * k}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+      const textW = text ? ctx.measureText(text).width : 0;
+      const padX = 7 * k, hgt = 22 * k;
+      const w = numW + textW + padX * 2 - (num && !text ? padX : 0);
+      const x = s[0] * k - w / 2, y = s[1] * k - hgt * st.lift;
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      roundRect(ctx, x + 1 * k, y + 2 * k, w, hgt, 6 * k); ctx.fill();
+      ctx.fillStyle = st.bg;
+      roundRect(ctx, x, y, w, hgt, 6 * k); ctx.fill();
+      let cx = x + padX;
+      if (num) {
+        ctx.fillStyle = '#1f6feb';
+        ctx.beginPath(); ctx.arc(cx + (numW - 10 * k) / 2 + 1 * k, y + hgt / 2, 8 * k, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = `700 ${11 * k}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+        ctx.textAlign = 'center'; ctx.fillText(num, cx + (numW - 10 * k) / 2 + 1 * k, y + hgt / 2 + 0.5 * k);
+        ctx.textAlign = 'left';
+        cx += numW;
+      }
+      if (text) {
+        ctx.fillStyle = st.fg;
+        ctx.font = `${item.kind === 'measure' ? 700 : 500} ${13 * k}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+        ctx.fillText(text, cx, y + hgt / 2 + 0.5 * k);
+      }
+    }
+    const url = cv.toDataURL('image/png');
     const bin = atob(url.slice(url.indexOf(',') + 1));
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -1061,6 +1360,16 @@ function circumcircle(a, b, c) {
   n.normalize();
   const v = new THREE.Vector3().crossVectors(n, u).normalize();
   return { center, r, u, v, n };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
 
 // { center, dir, r } -> { center, r, u, v } for circleLine

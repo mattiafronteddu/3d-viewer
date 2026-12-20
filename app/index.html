@@ -21,7 +21,8 @@
   {
     "imports": {
       "three": "./vendor/three/three.module.js",
-      "three/addons/": "./vendor/three/addons/"
+      "three/addons/": "./vendor/three/addons/",
+      "three-mesh-bvh": "./vendor/three-mesh-bvh/index.module.js"
     }
   }
   </script>
@@ -67,15 +68,38 @@
   </div>
 
   <div id="sectionCard" class="card tool" hidden>
-    <div class="seg3" role="radiogroup" aria-label="Section plane">
+    <div class="seg3 seg4" role="radiogroup" aria-label="Section plane">
       <button data-axis="x">X</button>
       <button data-axis="y">Y</button>
       <button data-axis="z" class="on">Z</button>
+      <button data-axis="hole">Hole</button>
+    </div>
+    <!-- a plane aligned with a hole: through its axis (lengthwise) or across it -->
+    <div id="holeRow" class="hole-row" hidden>
+      <span id="holeInfo" class="readout">Tap the inside wall of a hole</span>
+      <div class="seg3 seg2" role="radiogroup" aria-label="Plane and hole axis">
+        <button data-holeplane="through" class="on">Through axis</button>
+        <button data-holeplane="across">Across axis</button>
+      </div>
     </div>
     <input id="sectionPos" type="range" min="0" max="1000" value="500" aria-label="Section position">
     <div class="tool-actions">
       <button id="btnSectionFlip">Flip</button>
       <button id="btnSectionDone" class="primary">Done</button>
+    </div>
+  </div>
+
+  <div id="notesCard" class="card tool" hidden>
+    <div id="notesHint" class="readout">Tap the model where the note goes</div>
+    <div id="noteEdit" class="note-edit" hidden>
+      <input id="noteText" type="text" maxlength="120" placeholder="Note text" enterkeyhint="done" autocomplete="off">
+      <button id="btnNoteSave" class="primary">Add</button>
+      <button id="btnNoteCancel">Cancel</button>
+    </div>
+    <ol id="noteList" class="note-list"></ol>
+    <div class="tool-actions">
+      <button id="btnNotesClear">Delete all</button>
+      <button id="btnNotesDone" class="primary">Done</button>
     </div>
   </div>
 
@@ -142,6 +166,31 @@
         <input id="explode" type="range" min="0" max="100" value="0" aria-label="Exploded view">
       </div>
       <ul id="partTree" class="tree"></ul>
+
+      <details id="massBox" class="details" open>
+        <summary>Mass properties</summary>
+        <div class="mass-row">
+          <label for="material">Material</label>
+          <select id="material"></select>
+          <input id="density" type="text" inputmode="decimal" aria-label="Density in g/cm³" hidden>
+        </div>
+        <dl id="massList" class="kv"></dl>
+        <p id="massNote" class="muted small"></p>
+        <label class="toggle"><input type="checkbox" id="optCoG"><span>Show centre of mass</span></label>
+      </details>
+
+      <details id="checkBox" class="details">
+        <summary>Mesh check &amp; repair</summary>
+        <button id="btnCheck" class="wide">Check mesh</button>
+        <div id="checkResult" class="check-result"></div>
+        <div id="repairOpts" hidden>
+          <label class="toggle"><input type="checkbox" id="optFillHoles" checked><span>Fill holes</span></label>
+          <label class="toggle"><input type="checkbox" id="optDebris"><span>Remove tiny loose pieces</span></label>
+          <label class="toggle"><input type="checkbox" id="optShowProblems" checked><span>Show open edges in red</span></label>
+          <button id="btnRepair" class="primary wide">Repair</button>
+        </div>
+      </details>
+
       <details class="details">
         <summary>File details</summary>
         <dl id="infoList" class="kv"></dl>
@@ -156,6 +205,13 @@
         <button data-look="metal">Metal</button>
         <button data-look="plastic">Plastic</button>
       </div>
+      <div class="seg" role="radiogroup" aria-label="Projection">
+        <span>Projection</span>
+        <button data-proj="persp" class="on">Perspective</button>
+        <button data-proj="ortho">Orthographic</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="optXray"><span>X-ray (selected parts stay solid)</span></label>
+      <label class="toggle"><input type="checkbox" id="optPartColors"><span>Colour by part</span></label>
       <label class="toggle"><input type="checkbox" id="optShadow" checked><span>Shadow</span></label>
       <label class="toggle"><input type="checkbox" id="optEdges"><span>Edges</span></label>
       <label class="toggle"><input type="checkbox" id="optWire"><span>Wireframe</span></label>
@@ -230,6 +286,10 @@
     <button data-tool="section" class="needs-file" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M3 13h18" stroke-dasharray="2 2"/></svg>
       <span>Section</span>
+    </button>
+    <button data-tool="notes" class="needs-file" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>
+      <span>Notes</span>
     </button>
     <button id="btnFit" class="needs-file" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>

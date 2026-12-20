@@ -5,7 +5,7 @@ const VERSION = 'dev';
 const CACHE = '3dviewer-' + VERSION;
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/main.js', 'js/viewer.js', 'js/readers.js', 'js/writers.js', 'js/recent.js',
+  'js/main.js', 'js/viewer.js', 'js/readers.js', 'js/writers.js', 'js/recent.js', 'js/repair.js', 'js/mesh-worker.js',
   'js/occt-worker.js', 'js/export-worker.js', 'js/step-worker.js', 'js/step-tess.js',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'vendor/three/three.module.js', 'vendor/three/three.core.js',
@@ -14,7 +14,9 @@ const FILES = [
   'vendor/three/addons/loaders/GLTFLoader.js', 'vendor/three/addons/loaders/3MFLoader.js',
   'vendor/three/addons/exporters/USDZExporter.js', 'vendor/three/addons/environments/RoomEnvironment.js',
   'vendor/three/addons/libs/fflate.module.js',
+  'vendor/three/addons/lines/LineSegments2.js', 'vendor/three/addons/lines/LineSegmentsGeometry.js', 'vendor/three/addons/lines/LineMaterial.js',
   'vendor/three/addons/utils/BufferGeometryUtils.js', 'vendor/three/addons/utils/SkeletonUtils.js',
+  'vendor/three-mesh-bvh/index.module.js',
   'vendor/occt/occt-import-js.js', 'vendor/occt/occt-import-js.wasm',
 ];
 

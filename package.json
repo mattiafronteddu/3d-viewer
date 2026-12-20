@@ -6,9 +6,9 @@
     "vendor": "node tools/vendor.mjs",
     "icons": "node tools/icons.mjs",
     "build": "node tools/vendor.mjs && node tools/icons.mjs",
-    "test": "node tools/test-writers.mjs && node tools/test-tess.mjs",
-    "e2e": "node tools/e2e.mjs && node tools/e2e-features.mjs && node tools/e2e-ios-viewport.mjs",
-    "e2e:android": "node tools/e2e.mjs --android && node tools/e2e-features.mjs --android",
+    "test": "node tools/test-writers.mjs && node tools/test-tess.mjs && node tools/test-repair.mjs",
+    "e2e": "node tools/e2e.mjs && node tools/e2e-features.mjs && node tools/e2e-analysis.mjs && node tools/e2e-ios-viewport.mjs",
+    "e2e:android": "node tools/e2e.mjs --android && node tools/e2e-features.mjs --android && node tools/e2e-analysis.mjs --android",
     "start": "node tools/serve.mjs"
   },
   "keywords": [],
@@ -17,7 +17,8 @@
   "type": "module",
   "dependencies": {
     "occt-import-js": "^0.0.23",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.1"
   },
   "private": true,
   "devDependencies": {

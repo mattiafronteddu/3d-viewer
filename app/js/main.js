@@ -4,6 +4,7 @@ import { Viewer } from './viewer.js';
 import { readFile, extOf, remesh } from './readers.js';
 import { FORMATS, countTriangles, estimateSTEPBytes, fmtBytes } from './writers.js';
 import { listRecent, addRecent, getRecent, removeRecent } from './recent.js';
+import { MATERIALS } from './repair.js';
 
 const STEP_WARN_BYTES = 300 * 1024 * 1024;
 
@@ -93,6 +94,15 @@ async function openFile(file) {
     $('#btnShowAll').hidden = true;
     $('#btnIsolate').hidden = false;
     $('#partTree').innerHTML = ''; // the old tree points at the previous file's parts
+    // per-file analysis starts again
+    state.mass = null; state.check = null; state.repaired = false; state.cog = null; state.hiRes = null;
+    $('#optCoG').checked = false;
+    $('#checkResult').innerHTML = '';
+    $('#repairOpts').hidden = true;
+    $('#massList').innerHTML = '';
+    $('#massNote').textContent = '';
+    sectionState.hole = null;
+    loadNotes();
     showSelection(null);
     fillParts();
     fillFormats();
@@ -197,6 +207,7 @@ function openSheet(panel) {
   overlayOpened();
   $$('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === panel));
   if (panel === 'open') renderRecent();
+  if (panel === 'info' && $('#massBox').open) computeMass();
 }
 function closeSheet() {
   if (sheet.hidden) return;
@@ -226,10 +237,13 @@ function setTool(tool) {
   // leave the previous tool
   if (state.tool === 'measure') { viewer.setMeasureMode(null); viewer.clearMeasures(); }
   if (state.tool === 'section') viewer.setSection(null);
+  if (state.tool === 'notes') endNoteEdit();
+  viewer.pickOnce = null;
   state.tool = tool;
   $$('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
   $('#measureCard').hidden = tool !== 'measure';
   $('#sectionCard').hidden = tool !== 'section';
+  $('#notesCard').hidden = tool !== 'notes';
   $('#selChip').hidden = !!tool || !viewer.selected;
   if (tool) closeSheet();
   if (tool === 'measure') {
@@ -237,6 +251,7 @@ function setTool(tool) {
     viewer.setMeasureMode($('[data-measure].on').dataset.measure);
   }
   if (tool === 'section') applySection();
+  if (tool === 'notes') { viewer.select(null); armNote(); }
   if (tool) overlayOpened(); else overlayClosed();
   updateInsets();
 }
@@ -248,7 +263,7 @@ function updateInsets() {
   const vp = $('#viewport').getBoundingClientRect();
   const box = (sel) => { const e = $(sel); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r && r.height ? r : null; };
   let top = 0;
-  for (const s of ['#measureCard', '#sectionCard']) { const r = box(s); if (r) top = Math.max(top, r.bottom - vp.top + 8); }
+  for (const s of ['#measureCard', '#sectionCard', '#notesCard']) { const r = box(s); if (r) top = Math.max(top, r.bottom - vp.top + 8); }
   const vb = box('#viewbar');
   viewer.setInsets(Math.round(top), vb ? Math.round(vp.bottom - vb.top + 8) : 0);
 }
@@ -263,18 +278,128 @@ $$('[data-measure]').forEach((b) => b.addEventListener('click', () => {
 $('#btnMeasureClear').addEventListener('click', () => viewer.clearMeasures());
 $('#btnMeasureDone').addEventListener('click', () => setTool(null));
 
-const sectionState = { axis: 'z', flip: false };
+// Section: X / Y / Z planes, or a plane aligned with a hole picked on the model (through its axis or across it).
+const sectionState = { axis: 'z', flip: false, hole: null, holePlane: 'through' };
 function applySection() {
-  viewer.setSection(sectionState.axis, Number($('#sectionPos').value) / 1000, sectionState.flip);
+  const t = Number($('#sectionPos').value) / 1000;
+  $('#holeRow').hidden = sectionState.axis !== 'hole';
+  if (sectionState.axis !== 'hole') { viewer.pickOnce = null; viewer.setSection(sectionState.axis, t, sectionState.flip); return; }
+  if (!sectionState.hole) { // wait for the user to tap a hole; no plane meanwhile
+    viewer.setSection(null);
+    armHolePick();
+    return;
+  }
+  viewer.section.flip = sectionState.flip;
+  viewer.setSection('custom', t, sectionState.flip);
+}
+// the next tap on the model chooses the hole (and every later tap changes it)
+function armHolePick(msg = 'Tap the inside wall of a hole (or a shaft)') {
+  $('#holeInfo').textContent = msg;
+  viewer.pickOnce = (hit) => {
+    const cyl = viewer.cylinderAt(hit);
+    if (!cyl) { armHolePick('That is not a round hole: tap the inside wall of a hole'); return; }
+    sectionState.hole = { center: viewer.toModelPoint(cyl.center), dir: viewer.toModelDir(cyl.dir), r: cyl.r };
+    placeHoleSection();
+  };
+}
+// plane through the hole axis facing the viewer, or across the axis through the hole's centre
+function placeHoleSection() {
+  const h = sectionState.hole;
+  let n;
+  if (sectionState.holePlane === 'across') n = h.dir.clone();
+  else {
+    const v = viewer.viewDirModel();
+    n = v.clone().addScaledVector(h.dir, -v.dot(h.dir));
+    if (n.lengthSq() < 1e-6) n = Math.abs(h.dir.x) < 0.9 ? new h.dir.constructor(1, 0, 0) : new h.dir.constructor(0, 1, 0);
+    n.addScaledVector(h.dir, -n.dot(h.dir)).normalize();
+  }
+  const t = viewer.setSectionPlane(n, h.center);
+  viewer.setSection('custom', t, sectionState.flip);
+  $('#sectionPos').value = Math.round(t * 1000);
+  armHolePick(`Hole Ø ${(h.r * 2).toFixed(2)} mm · plane ${sectionState.holePlane === 'across' ? 'across' : 'through'} its axis · tap another hole to change`);
+  updateInsets();
 }
 $$('[data-axis]').forEach((b) => b.addEventListener('click', () => {
   $$('[data-axis]').forEach((x) => x.classList.toggle('on', x === b));
   sectionState.axis = b.dataset.axis;
+  if (b.dataset.axis === 'hole') sectionState.hole = null;
   applySection();
+  updateInsets();
+}));
+$$('[data-holeplane]').forEach((b) => b.addEventListener('click', () => {
+  $$('[data-holeplane]').forEach((x) => x.classList.toggle('on', x === b));
+  sectionState.holePlane = b.dataset.holeplane;
+  if (sectionState.hole) placeHoleSection();
 }));
 $('#sectionPos').addEventListener('input', applySection);
 $('#btnSectionFlip').addEventListener('click', () => { sectionState.flip = !sectionState.flip; applySection(); });
 $('#btnSectionDone').addEventListener('click', () => setTool(null));
+
+// ---------------------------------------------------------------- notes
+// Pins with a text, stuck to the parts; kept on this device per file (name + size).
+
+const notesKey = () => state.file ? '3dv-notes:' + state.file.name + ':' + state.file.size : null;
+function loadNotes() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(notesKey()) || '[]'); } catch { /* none */ }
+  viewer.setNotes(Array.isArray(list) ? list : []);
+  renderNoteList();
+}
+function saveNotes() {
+  const list = viewer.notes.map(({ id, text, group, local }) => ({ id, text, group, local }));
+  try { localStorage.setItem(notesKey(), JSON.stringify(list)); } catch { /* storage full or private */ }
+  viewer.setNotes(list);
+  renderNoteList();
+}
+function renderNoteList() {
+  const ol = $('#noteList');
+  ol.innerHTML = '';
+  viewer.notes.forEach((n, i) => {
+    const li = document.createElement('li');
+    const b = document.createElement('b'); b.textContent = i + 1;
+    const s = document.createElement('span'); s.textContent = n.text || '(no text)';
+    const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Delete note ' + (i + 1));
+    x.addEventListener('click', () => { viewer.notes.splice(i, 1); saveNotes(); });
+    li.append(b, s, x);
+    ol.appendChild(li);
+  });
+  $('#btnNotesClear').disabled = !viewer.notes.length;
+  updateInsets();
+}
+let pendingNote = null;
+function armNote() {
+  $('#notesHint').textContent = viewer.notes.length ? 'Tap the model to add another note' : 'Tap the model where the note goes';
+  viewer.pickOnce = (hit) => {
+    pendingNote = viewer.noteFromHit(hit, '');
+    $('#noteEdit').hidden = false;
+    $('#notesHint').textContent = `Note ${viewer.notes.length + 1}: type the text`;
+    const input = $('#noteText');
+    input.value = '';
+    input.focus(); // inside the tap: iOS opens the keyboard
+    updateInsets();
+  };
+}
+function endNoteEdit() {
+  pendingNote = null;
+  $('#noteEdit').hidden = true;
+}
+$('#btnNoteSave').addEventListener('click', () => {
+  if (!pendingNote) return;
+  pendingNote.text = $('#noteText').value.trim();
+  viewer.notes.push(pendingNote);
+  endNoteEdit();
+  saveNotes();
+  armNote();
+});
+$('#noteText').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btnNoteSave').click(); });
+$('#btnNoteCancel').addEventListener('click', () => { endNoteEdit(); armNote(); updateInsets(); });
+$('#btnNotesClear').addEventListener('click', () => {
+  if (!viewer.notes.length || !confirm(`Delete all ${viewer.notes.length} notes of this file?`)) return;
+  viewer.notes = [];
+  saveNotes();
+  armNote();
+});
+$('#btnNotesDone').addEventListener('click', () => setTool(null));
 
 // ---------------------------------------------------------------- selection
 
@@ -289,6 +414,7 @@ function showSelection(sel) {
   $('#selChip').hidden = !sel || !!state.tool;
   if (sel) $('#selName').textContent = sel.name;
   $$('#partTree .row').forEach((r) => r.classList.toggle('sel', !!sel && r.dataset.key === sel.key));
+  if (state.mass) showMass(); // mass of the selection too
 }
 
 $('#btnIsolate').addEventListener('click', () => {
@@ -459,6 +585,242 @@ $('#btnShot').addEventListener('click', () => {
   const name = `${originalBase()}_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.png`;
   if (isIOS) shareBlob(blob, name, 'image/png');
   else { downloadBlob(blob, name); toast('Screenshot saved: ' + name, 'info'); }
+});
+
+$$('[data-proj]').forEach((b) => b.addEventListener('click', () => {
+  $$('[data-proj]').forEach((x) => x.classList.toggle('on', x === b));
+  viewer.setProjection(b.dataset.proj);
+}));
+$('#optXray').addEventListener('change', (e) => viewer.setXray(e.target.checked));
+$('#optPartColors').addEventListener('change', (e) => viewer.setColorByPart(e.target.checked));
+
+// ---------------------------------------------------------------- mesh worker (check, repair, mass)
+
+// parts grouped by instance: [{ group, parts, indices }]
+function groupsOf(parts) {
+  const map = new Map();
+  parts.forEach((p, i) => {
+    if (!map.has(p.group)) map.set(p.group, { group: p.group, parts: [], indices: [] });
+    const g = map.get(p.group);
+    g.parts.push({ name: p.name, positions: p.positions, indices: p.indices, color: p.color, vertexColors: p.vertexColors || null, path: p.path, group: p.group });
+    g.indices.push(i);
+  });
+  return [...map.values()];
+}
+
+function runMeshWorker(op, groups, opts, label) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./mesh-worker.js', import.meta.url), { type: 'module' });
+    const cancel = () => { w.terminate(); reject(new DOMException('Cancelled', 'AbortError')); };
+    if (label) setBusy(label, cancel);
+    w.onmessage = (e) => {
+      const d = e.data;
+      if (d.type === 'progress') { if (label) setBusy(`${label} ${d.done}/${d.total}`, cancel); return; }
+      w.terminate();
+      if (d.type === 'error') reject(new Error(d.message)); else resolve(d.results);
+    };
+    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Mesh worker error')); };
+    w.postMessage({ op, groups: groups.map(({ group, parts }) => ({ group, parts })), opts });
+  });
+}
+
+// ---------------------------------------------------------------- mass properties
+
+const MATERIAL_LIST = [...MATERIALS, ['custom', 'Custom…', null]];
+const sel = $('#material');
+for (const [key, label, rho] of MATERIAL_LIST) {
+  const o = document.createElement('option');
+  o.value = key;
+  o.textContent = rho ? `${label} · ${rho} g/cm³` : label;
+  sel.appendChild(o);
+}
+const matPref = (() => { try { return JSON.parse(localStorage.getItem('3dv-material')) || {}; } catch { return {}; } })();
+sel.value = MATERIAL_LIST.some(([k]) => k === matPref.key) ? matPref.key : 'steel';
+$('#density').value = matPref.custom || '1.00';
+function density() {
+  const m = MATERIAL_LIST.find(([k]) => k === sel.value);
+  if (m && m[2]) return m[2];
+  const v = parseFloat(String($('#density').value).replace(',', '.'));
+  return v > 0 ? v : 1;
+}
+function saveMaterial() {
+  $('#density').hidden = sel.value !== 'custom';
+  try { localStorage.setItem('3dv-material', JSON.stringify({ key: sel.value, custom: $('#density').value })); } catch { /* ignore */ }
+  showMass();
+}
+sel.addEventListener('change', saveMaterial);
+$('#density').addEventListener('change', saveMaterial);
+$('#density').hidden = sel.value !== 'custom';
+
+let massJobFor = null; // the parts array being computed (a new file or a repair makes a new array)
+// computed once per file (and again after a repair), in the background
+async function computeMass() {
+  const parts = state.parts;
+  if (state.mass || massJobFor === parts || !parts.length) return;
+  massJobFor = parts;
+  $('#massNote').textContent = 'Computing…';
+  try {
+    const res = await runMeshWorker('mass', groupsOf(parts));
+    if (state.parts === parts) { state.mass = new Map(res.map((r) => [r.group, r])); showMass(); }
+  } catch (err) {
+    console.error(err);
+    if (state.parts === parts) $('#massNote').textContent = 'Could not compute: ' + err.message;
+  } finally {
+    if (massJobFor === parts) massJobFor = null;
+  }
+}
+
+const fmtNum = (v, d = 2) => nf.format(+v.toFixed(d));
+function showMass() {
+  const dl = $('#massList');
+  if (!state.mass) { dl.innerHTML = ''; return; }
+  const rho = density(); // g/cm³ = 0.001 g/mm³
+  const sum = (groups) => {
+    let v = 0, a = 0, cx = 0, cy = 0, cz = 0, open = 0, n = 0;
+    for (const g of groups) {
+      const r = state.mass.get(g);
+      if (!r) continue;
+      n++;
+      if (!r.closed || !r.center) { open++; continue; }
+      v += r.volume; a += r.area;
+      cx += r.center[0] * r.volume; cy += r.center[1] * r.volume; cz += r.center[2] * r.volume;
+    }
+    return { v, a, open, n, center: v > 0 ? [cx / v, cy / v, cz / v] : null };
+  };
+  const all = sum(state.mass.keys());
+  const rows = [];
+  const add = (title, s) => {
+    const grams = s.v * rho / 1000;
+    rows.push([title + ' mass', s.v > 0 ? (grams >= 1000 ? fmtNum(grams / 1000, 3) + ' kg' : fmtNum(grams, 1) + ' g') : '–']);
+    rows.push(['Volume', s.v > 0 ? fmtNum(s.v / 1000, 2) + ' cm³' : '–']);
+    rows.push(['Surface', s.a > 0 ? fmtNum(s.a / 100, 2) + ' cm²' : '–']);
+    rows.push(['Centre of mass', s.center ? s.center.map((x) => fmtNum(x, 2)).join(' · ') + ' mm' : '–']);
+  };
+  add(all.n > 1 ? 'Total' : 'Part', all);
+  const selGroups = viewer.selected ? [...viewer.selected] : null;
+  if (selGroups && selGroups.length && selGroups.length < all.n) {
+    const s = sum(selGroups);
+    rows.push(['—', '']);
+    add('Selected', s);
+  }
+  dl.innerHTML = '';
+  for (const [k, v] of rows) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v;
+    dl.append(dt, dd);
+  }
+  $('#massNote').textContent = all.open
+    ? `${all.open} of ${all.n} parts are not closed solids and are left out: use Mesh check & repair below.`
+    : `Density ${density()} g/cm³. Coordinates of the file, in mm.`;
+  state.cog = all.center;
+  if ($('#optCoG').checked) viewer.setMarker(state.cog, 'CoG');
+}
+$('#optCoG').addEventListener('change', (e) => viewer.setMarker(e.target.checked ? state.cog : null, 'CoG'));
+$('#massBox').addEventListener('toggle', () => { if ($('#massBox').open) computeMass(); });
+
+// ---------------------------------------------------------------- mesh check & repair
+
+async function checkMesh() {
+  try {
+    const res = await runMeshWorker('check', groupsOf(state.parts), null, 'Checking the mesh…');
+    state.check = res;
+    showCheck();
+  } catch (err) {
+    if (err.name !== 'AbortError') toast('Check failed: ' + err.message);
+  } finally {
+    setBusy(null);
+  }
+}
+
+function showCheck(repairReport = null) {
+  const res = state.check || [];
+  const bad = res.filter((r) => !r.ok);
+  const sumOf = (k) => res.reduce((s, r) => s + (typeof r[k] === 'number' ? r[k] : r[k] ? 1 : 0), 0);
+  const box = $('#checkResult');
+  box.innerHTML = '';
+  if (repairReport) {
+    const r = repairReport;
+    const done = [];
+    if (r.filledHoles) done.push(`${r.filledHoles} hole${r.filledHoles > 1 ? 's' : ''} filled`);
+    if (r.flipped) done.push(`${r.flipped} triangle${r.flipped > 1 ? 's' : ''} turned the right way`);
+    if (r.removedDuplicates) done.push(`${r.removedDuplicates} duplicate triangle${r.removedDuplicates > 1 ? 's' : ''} removed`);
+    if (r.removedDegenerate) done.push(`${r.removedDegenerate} degenerate triangle${r.removedDegenerate > 1 ? 's' : ''} removed`);
+    if (r.weldedVertices) done.push(`${nf.format(r.weldedVertices)} duplicate vertices merged`);
+    if (r.removedShells) done.push(`${r.removedShells} loose piece${r.removedShells > 1 ? 's' : ''} removed`);
+    const p = document.createElement('p');
+    p.className = 'fixed';
+    p.textContent = 'Repaired: ' + (done.length ? done.join(', ') : 'nothing to change') + '.';
+    box.appendChild(p);
+  }
+  const head = document.createElement('p');
+  head.className = bad.length ? 'bad' : 'ok';
+  head.textContent = bad.length
+    ? `${bad.length} of ${res.length} part${res.length > 1 ? 's have' : ' has'} problems`
+    : `All ${res.length} part${res.length > 1 ? 's are' : ' is a'} closed, clean solid${res.length > 1 ? 's' : ''} ✓`;
+  box.appendChild(head);
+  if (bad.length) {
+    const ul = document.createElement('ul');
+    const item = (n, text) => { if (n) { const li = document.createElement('li'); li.textContent = text(n); ul.appendChild(li); } };
+    item(sumOf('holes'), (n) => `${nf.format(n)} hole${n > 1 ? 's' : ''} (${nf.format(sumOf('openEdges'))} open edges)`);
+    item(sumOf('nonManifold'), (n) => `${nf.format(n)} non-manifold edge${n > 1 ? 's' : ''} (more than two faces)`);
+    item(sumOf('flipped'), (n) => `${nf.format(n)} edge${n > 1 ? 's' : ''} between triangles facing opposite ways`);
+    item(res.filter((r) => r.inverted).length, (n) => `${n} part${n > 1 ? 's' : ''} inside out (normals pointing in)`);
+    item(sumOf('duplicates'), (n) => `${nf.format(n)} duplicate triangle${n > 1 ? 's' : ''}`);
+    item(sumOf('degenerate'), (n) => `${nf.format(n)} degenerate triangle${n > 1 ? 's' : ''} (zero area)`);
+    box.appendChild(ul);
+    if (brepMode() && !state.repaired) {
+      const p = document.createElement('p');
+      p.className = 'muted small';
+      p.textContent = 'This file has exact geometry: open edges here usually mean gaps between faces in the CAD model itself.';
+      box.appendChild(p);
+    }
+  }
+  $('#repairOpts').hidden = !bad.length;
+  showProblems();
+}
+
+function showProblems() {
+  const on = $('#optShowProblems').checked && state.check && state.check.some((r) => r.openEdges);
+  if (!on) { viewer.setProblemSegments(null); return; }
+  if (viewer.explodeT) { viewer.setExplode(0); $('#explode').value = 0; } // red edges are drawn on the assembled model
+  const segs = state.check.filter((r) => r.openSegments && r.openSegments.length).map((r) => r.openSegments);
+  const all = new Float32Array(segs.reduce((s, a) => s + a.length, 0));
+  let o = 0;
+  for (const a of segs) { all.set(a, o); o += a.length; }
+  viewer.setProblemSegments(all);
+}
+$('#optShowProblems').addEventListener('change', showProblems);
+$('#btnCheck').addEventListener('click', checkMesh);
+
+$('#btnRepair').addEventListener('click', async () => {
+  const badGroups = new Set((state.check || []).filter((r) => !r.ok).map((r) => r.group));
+  const groups = groupsOf(state.parts).filter((g) => badGroups.has(g.group));
+  if (!groups.length) return;
+  try {
+    const res = await runMeshWorker('repair', groups, { fillHoles: $('#optFillHoles').checked, removeSmall: $('#optDebris').checked }, 'Repairing…');
+    const total = {};
+    const parts = state.parts.slice();
+    res.forEach((r, k) => {
+      groups[k].indices.forEach((pi, j) => { parts[pi] = { ...parts[pi], ...r.parts[j] }; });
+      for (const [key, v] of Object.entries(r.report)) total[key] = (total[key] || 0) + v;
+    });
+    state.parts = parts;
+    state.repaired = true; // exports now use this mesh (not a new mesh of the original file)
+    state.hiRes = null;
+    state.mass = null;
+    showMass(); // old values go until the new ones are computed
+    viewer.setParts(parts, { keepView: true });
+    $('#explode').value = 0; // the new meshes start assembled
+    fillParts();
+    setBusy('Checking again…');
+    state.check = await runMeshWorker('check', groupsOf(state.parts));
+    showCheck(total);
+    if ($('#massBox').open || $('#optCoG').checked) computeMass(); // also puts the CoG marker back
+  } catch (err) {
+    if (err.name !== 'AbortError') toast('Repair failed: ' + err.message);
+  } finally {
+    setBusy(null);
+  }
 });
 
 // ---------------------------------------------------------------- AR
@@ -634,7 +996,8 @@ let quality = (() => {
   return { ...Q_DEFAULT };
 })();
 const brepMode = () => (/^(STEP \(B-rep\)|IGES|BREP)/.test(state.format) ? 'all' : /mixed assembly/.test(state.format) ? 'mixed' : null);
-const qualityApplies = (fmt = state.exportFmt) => !!brepMode() && !['original', 'usdz', 'png'].includes(fmt);
+// after a repair the repaired mesh is what gets exported (meshing the original file again would undo it)
+const qualityApplies = (fmt = state.exportFmt) => !!brepMode() && !state.repaired && !['original', 'usdz', 'png'].includes(fmt);
 const clampQ = (v, lo, hi, d) => (Number.isFinite(v) && v > 0 ? Math.min(hi, Math.max(lo, v)) : d);
 function readQuality() {
   const num = (id) => parseFloat(String($(id).value).replace(',', '.'));

@@ -115,7 +115,7 @@ body:not([data-state="empty"]) .empty { display: none; }
   position: fixed; inset: auto 0 calc(0px - var(--ios-shift)) 0;
   height: calc(var(--bar-h) + var(--safe-b));
   padding-bottom: var(--safe-b);
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   background: rgba(22, 27, 34, 0.94);
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
@@ -417,3 +417,62 @@ body:not([data-state="loaded"]) .card { display: none; }
 
 /* app version on the start screen (tells which version a phone is running) */
 .app-ver { margin: 22px 0 0 !important; font-size: 11px; color: var(--muted); opacity: 0.7; }
+
+/* notes: numbered pins with a text (positioned by viewer.js) */
+.vnote {
+  position: absolute; left: 0; top: 0; max-width: 220px;
+  background: #fff; color: #111827; font-size: 13px; font-weight: 500; line-height: 1.25;
+  padding: 3px 9px 3px 4px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin-top: -6px;
+}
+.vnote::after { /* the tip pointing at the spot */
+  content: ''; position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%);
+  border: 5px solid transparent; border-top-color: #fff; border-bottom: 0;
+}
+.vnote b {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 9px; background: #1f6feb; color: #fff; font-size: 11px; margin-right: 2px;
+}
+.vmarker {
+  position: absolute; left: 0; top: 0; white-space: nowrap;
+  background: #a855f7; color: #fff; font-size: 12px; font-weight: 700;
+  padding: 2px 7px; border-radius: 6px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+/* ---- section aligned with a hole */
+.seg3.seg2 { grid-template-columns: repeat(2, 1fr); }
+.hole-row { display: grid; gap: 6px; }
+.hole-row[hidden] { display: none; }
+
+/* ---- notes card */
+.note-edit { display: flex; gap: 6px; }
+.note-edit[hidden] { display: none; }
+.note-edit input {
+  flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--text);
+  background: var(--bg); border: 1.5px solid var(--accent); border-radius: 10px; padding: 8px 10px;
+  -webkit-user-select: text; user-select: text;
+}
+.note-edit button { padding: 8px 12px; font-size: 14px; }
+.note-list { margin: 0; padding: 0; list-style: none; max-height: 30vh; overflow-y: auto; }
+.note-list li { display: flex; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.note-list li b { display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 10px; background: #1f6feb; color: #fff; font-size: 11px; flex: none; }
+.note-list li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-list li button { background: none; border: 0; color: var(--muted); font-size: 18px; padding: 2px 8px; }
+
+/* ---- mass properties, mesh check */
+.mass-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+.mass-row label { color: var(--muted); }
+.mass-row select, .mass-row input {
+  font: inherit; color: var(--text); background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+}
+.mass-row select { flex: 1; min-width: 0; }
+.mass-row input { width: 90px; font-size: 16px; }
+.mass-row input[hidden] { display: none; }
+.check-result { font-size: 14px; }
+.check-result .ok { color: #3fb950; font-weight: 600; margin: 8px 0; }
+.check-result .bad { color: var(--danger); font-weight: 600; margin: 8px 0; }
+.check-result ul { margin: 4px 0 8px; padding-left: 18px; }
+.check-result li { margin: 2px 0; }
+.check-result .fixed { color: #3fb950; }
+#repairOpts[hidden] { display: none; }
