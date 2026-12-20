@@ -1,6 +1,7 @@
 // Service worker: caches the whole app (including the 7.6 MB OpenCascade WASM) so it works offline.
-// Bump VERSION on every release so phones pick up the new files.
-const VERSION = 'v1.6.0';
+// VERSION is replaced with the commit id by the GitHub workflow on every deploy, so every release is a
+// new service worker and phones update by themselves (no need to bump it by hand).
+const VERSION = 'dev';
 const CACHE = '3dviewer-' + VERSION;
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
@@ -18,7 +19,11 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' = straight from the server. GitHub Pages lets browsers keep files for 10 minutes:
+  // without this a new version could be installed with the previous version's files.
+  e.waitUntil(caches.open(CACHE)
+    .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

@@ -68,7 +68,7 @@ node tools/test-tess.mjs [file...] # statistiche del lettore tessellato su file 
 - `app/js/step-tess.js`: parser STEP tessellato con colori, nomi, trasformazioni d'assieme (NAUO + ITEM_DEFINED_TRANSFORMATION), MAPPED_ITEM, esclusione delle PMI tessellate, rilevamento degli assiemi misti.
 - `app/js/writers.js`: writer puri senza three.js (anche GLB, 3MF e un mini writer ZIP); usati in Node nei test e nell'app dentro `export-worker.js`.
 - `app/js/recent.js`: file recenti in IndexedDB.
-- `app/sw.js`: cache offline. **Incrementa VERSION a ogni rilascio** (ora `v1.6.0`); se aggiungi file (anche librerie in `vendor/`), aggiungili a FILES. Il SW si registra solo in HTTPS.
+- `app/sw.js`: cache offline. **VERSION non si tocca a mano**: il workflow la sostituisce con il commit (anche il `<meta name="app-version">` di `index.html`, mostrato in Parts > File details), quindi ogni pubblicazione è un aggiornamento. L'installazione scarica i file con `cache: 'reload'` (GitHub Pages dà `max-age=600`: senza, una nuova versione poteva installarsi con file vecchi — è il motivo per cui il 20/12 l'utente vedeva ancora la versione precedente). L'app controlla gli aggiornamenti all'apertura e quando torna in primo piano; al cambio di versione si ricarica da sola se non c'è un file aperto, altrimenti mostra un avviso da toccare. Se aggiungi file (anche librerie in `vendor/`), aggiungili a FILES. Il SW si registra solo in HTTPS.
 - `tools/`: vendor, icons, serve, fixtures (modelli sintetici: box, superficie, cilindro, assieme tessellato, assieme misto), test-writers, test-tess, e2e, e2e-features.
 
 ## Convenzioni

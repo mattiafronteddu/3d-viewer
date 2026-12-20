@@ -312,6 +312,7 @@ function fillParts() {
   if (i.instances) rows.push(['Instances', nf.format(i.instances)]);
   if (dims) rows.push(['Bounding box', `${fmtLen(dims.x)} × ${fmtLen(dims.y)} × ${fmtLen(dims.z)} mm`]);
   rows.push(['Load time', (state.info.totalMs / 1000).toFixed(1) + ' s']);
+  rows.push(['App version', APP_VERSION]);
   const dl = $('#infoList');
   dl.innerHTML = '';
   for (const [k, v] of rows) {
@@ -676,15 +677,25 @@ window.addEventListener('hashchange', handleViewLink);
 
 // service worker (HTTPS only)
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+// Updates are automatic: every deploy changes sw.js (version = commit id); the browser notices it when the
+// app is opened or comes back to the foreground, installs the new files and the page switches over.
 if ('serviceWorker' in navigator && window.isSecureContext && !local) {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
-  // A new version took over: reload right away if nothing is open, otherwise just tell the user.
+  const reg = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+  reg.catch((e) => console.warn('Service worker not registered', e));
+  // an installed iPhone app can stay in memory for days: check again when it comes back to the foreground
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') reg.then((r) => r.update()).catch(() => {});
+  });
+  // A new version took over: reload right away if nothing is open, otherwise offer it (one tap).
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) return; // first install, the page is already the current version
-    if (document.body.dataset.state === 'empty') location.reload();
-    else toast('A new version of 3D Viewer is ready: reload the page to use it.', 'info');
+    if (!hadController) return; // first install: this page is already the current version
+    if (document.body.dataset.state !== 'loaded') { location.reload(); return; }
+    toast('A new version of 3D Viewer is ready. Tap here to update.', 'info');
+    $('.toast').onclick = () => location.reload();
+    clearTimeout(toastTimer); // keep it until tapped
   });
 }
+const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || 'dev';
 
 window.__app = { state, viewer, openFile, openRecent, renderRecent }; // for tools/e2e.mjs

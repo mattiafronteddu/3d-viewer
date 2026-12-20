@@ -228,7 +228,7 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
   background: #3b1d1d; border: 1px solid var(--danger); color: #ffd7d3;
   z-index: 40; font-size: 14px;
 }
-.toast.info { background: #13233a; border-color: var(--accent); color: #d6e6ff; }
+.toast.info { background: #13233a; border-color: var(--accent); color: #d6e6ff; cursor: pointer; }
 
 /* ---- Save / Share dialog */
 .dialog-backdrop {

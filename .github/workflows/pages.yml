@@ -28,6 +28,13 @@ jobs:
       - run: npm ci
       - run: npm run build   # librerie in app/vendor, icone in app/icons
       - run: npm test        # writer (riletti con OpenCascade), lettore STEP tessellato
+      # versione = commit: ogni pubblicazione cambia sw.js, quindi telefoni e browser si aggiornano da soli
+      - name: Versione
+        run: |
+          V="${GITHUB_SHA::7}"
+          sed -i "s/const VERSION = '[^']*'/const VERSION = '$V'/" app/sw.js
+          sed -i "s/<meta name=\"app-version\" content=\"[^\"]*\">/<meta name=\"app-version\" content=\"$V\">/" app/index.html
+          grep -q "const VERSION = '$V'" app/sw.js && grep -q "content=\"$V\"" app/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
