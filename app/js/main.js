@@ -122,8 +122,13 @@ const timeAgo = (t) => {
   return new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 };
 
+let recentKey = null;
 async function renderRecent() {
   const items = await listRecent();
+  // rebuild only when the list really changed: a list replaced under the finger loses the tap
+  const key = JSON.stringify(items.map((r) => [r.name, r.size, Math.floor((Date.now() - r.date) / 60000)]));
+  if (key === recentKey) return;
+  recentKey = key;
   for (const ul of $$('.recent-list')) {
     ul.innerHTML = '';
     for (const r of items) {
@@ -144,10 +149,18 @@ async function renderRecent() {
   $('#emptyRecent').hidden = !items.length;
 }
 
+let openingRecent = false;
 async function openRecent(name) {
-  const f = await getRecent(name);
-  if (f) openFile(f);
-  else { toast('This file is no longer available'); renderRecent(); }
+  if (openingRecent) return; // a second tap while it is loading does nothing
+  openingRecent = true;
+  setBusy('Opening ' + name + '…'); // immediate feedback: reading from the device can take a moment
+  try {
+    const f = await getRecent(name);
+    if (f) await openFile(f);
+    else { setBusy(null); toast('This file is no longer available'); recentKey = null; renderRecent(); }
+  } finally {
+    openingRecent = false;
+  }
 }
 
 // ---------------------------------------------------------------- busy / toast

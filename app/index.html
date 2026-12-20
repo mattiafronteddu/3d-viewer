@@ -9,7 +9,9 @@
   <meta name="app-version" content="dev">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <!-- "black" (opaque), not "black-translucent": with a translucent status bar iOS sizes the installed app
+       as if the status bar were not there, so everything sat ~59 pt too high with a gap at the bottom -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="3D Viewer">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
