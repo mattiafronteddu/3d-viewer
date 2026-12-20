@@ -255,7 +255,7 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 .dialog-head h2 { flex: 1; margin: 0; font-size: 18px; }
 .dialog-head .x { background: none; border: 0; color: var(--muted); font-size: 24px; line-height: 1; padding: 4px 10px; }
 /* min-height: 0 lets the body shrink and scroll, so the footer (action button) always stays on screen */
-.dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px 4px; }
+.dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; scrollbar-width: thin; -webkit-overflow-scrolling: touch; padding: 6px 14px 4px; }
 .dialog-head, .dialog-foot { flex: none; }
 .dialog-body .note { margin: 10px 4px 4px; min-height: 2.6em; }
 .dialog-foot {
@@ -283,14 +283,17 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 
 .quality-row { display: grid; gap: 6px; margin-top: 14px; }
 .quality-row[hidden] { display: none; }
-.q-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.q-field { display: grid; gap: 4px; }
+/* minmax(0, 1fr) and min-width: 0 let the two fields shrink with the dialog (inputs have a wide natural size) */
+.q-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.q-field { display: grid; gap: 4px; min-width: 0; }
+.q-field .name-field { min-width: 0; }
+.q-field .name-field input { width: 100%; }
 .q-lbl { color: var(--muted); font-size: 12px; margin-left: 2px; }
 .q-field .name-field input { padding: 10px 0; -moz-appearance: textfield; }
 .q-field input::-webkit-inner-spin-button, .q-field input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 #busyCancel[hidden] { display: none; }
 
-.fmt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fmt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .fmt-grid label {
   position: relative; display: flex; flex-direction: column; gap: 2px;
   padding: 10px 12px; border-radius: 12px; cursor: pointer;

@@ -297,6 +297,13 @@ try {
   await page.click('label:has(input[name="fmt"][value="stl"])');
   const qv = await page.evaluate(() => ({ vis: !document.getElementById('qualityRow').hidden, lin: document.getElementById('qLin').value, ang: document.getElementById('qAng').value, note: document.getElementById('convNote').textContent }));
   check(qv.vis && qv.lin === '0.025' && qv.ang === '1' && qv.note.includes('meshed again at 0.025 mm / 1°'), `STEP B-rep → STL: qualità ${qv.lin} mm / ${qv.ang}° (default)`);
+  // nothing in the dialog may overflow sideways (the "Max angle" field used to be cut on PC)
+  const fit = await page.evaluate(() => {
+    const body = document.querySelector('.dialog-body');
+    const right = document.getElementById('qAng').closest('.name-field').getBoundingClientRect().right;
+    return { over: body.scrollWidth - body.clientWidth, inside: right <= body.getBoundingClientRect().left + body.clientWidth };
+  });
+  check(fit.over <= 0 && fit.inside, `popup senza scorrimento orizzontale, campi di qualità interi (sporgenza ${fit.over} px)`);
   // values are cleaned (comma, out of range) and remembered
   await page.$eval('#qLin', (e) => { e.value = '0,05'; e.dispatchEvent(new Event('change')); });
   await page.$eval('#qAng', (e) => { e.value = '500'; e.dispatchEvent(new Event('change')); });
