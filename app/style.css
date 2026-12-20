@@ -284,6 +284,29 @@ body:not([data-state="loaded"]) #viewbar { display: none; }
 .savebar .ok { width: 26px; height: 26px; color: #3fb950; flex: none; }
 .seg3.seg4 { grid-template-columns: repeat(4, 1fr); }
 
+/* ---- install (Android: real button; iPhone: how-to) */
+.install {
+  display: inline-flex; align-items: center; gap: 8px; margin-top: 14px;
+  background: none; border: 1px solid var(--accent); color: var(--accent); font-weight: 600;
+}
+.install[hidden], .install-hint[hidden] { display: none; }
+.install svg { width: 18px; height: 18px; }
+.install-hint { color: var(--muted); font-size: 13px; margin-top: 14px !important; }
+.install-hint svg { width: 15px; height: 15px; vertical-align: -2px; }
+
+/* ---- AR overlay (Android WebXR dom-overlay) */
+.ar-overlay {
+  position: fixed; inset: 0; z-index: 50; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+  padding: calc(16px + var(--safe-t)) 16px calc(24px + var(--safe-b));
+}
+.ar-overlay[hidden] { display: none; }
+.ar-hint {
+  background: rgba(0, 0, 0, 0.55); color: #fff; border-radius: 12px; padding: 10px 14px;
+  font-size: 15px; text-align: center; max-width: 340px;
+}
+.ar-overlay button { pointer-events: auto; padding: 12px 28px; font-size: 16px; }
+
 /* ---- top bar: AR button */
 .ar-tag { font-size: 11px; font-weight: 700; margin-left: 2px; }
 #btnAR { display: flex; align-items: center; gap: 2px; }

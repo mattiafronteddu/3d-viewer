@@ -1,7 +1,7 @@
 # 3D Viewer: stato del lavoro (20/12/2026)
 
-PWA per iPhone che apre file 3D in anteprima, li misura e li converte tra formati. Gira tutta sul telefono, senza server.
-Non è un'app nativa perché si sviluppa da Windows, senza Mac: si installa da Safari con "Aggiungi a Home".
+PWA per iPhone e Android che apre file 3D in anteprima, li misura e li converte tra formati. Gira tutta sul telefono, senza server.
+Non è un'app nativa perché si sviluppa da Windows, senza Mac: si installa da Safari con "Aggiungi a Home" o da Chrome con "Install the app".
 
 **Online:** https://mattiafronteddu.github.io/3d-viewer/ — repository `mattiafronteddu/3d-viewer` (pubblico).
 A ogni push su `main` il workflow `.github/workflows/pages.yml` fa build + `npm test` e pubblica `app/`; se un test fallisce resta online la versione precedente.
@@ -29,6 +29,15 @@ node tools/e2e.mjs [file...]       # apertura + export STEP di file qualsiasi
 node tools/test-tess.mjs [file...] # statistiche del lettore tessellato su file veri
 ```
 `e2e-features.mjs` va lanciato dopo `npm test` (usa `test-out/test.glb` e `test.3mf`).
+
+## iPhone e Android
+L'app è web, quindi gira su entrambi (Safari su iOS, Chrome su Android). Differenze gestite:
+- **Installazione:** Android/desktop Chrome → pulsante "Install the app" (evento `beforeinstallprompt`); iPhone Safari → suggerimento "Share → Add to Home Screen" (non c'è un evento).
+- **Aprire file da altre app:** Android → l'app installata compare nel menu **Condividi** di sistema (`share_target` nel manifest: il service worker riceve il POST su `./share-target`, parcheggia il file nella cache `3dviewer-inbox` e riapre l'app con `?shared=1`). Desktop → "Apri con" (`file_handlers`). iOS → nessuno dei due esiste: solo Open e recenti.
+- **Tasto Indietro** (Android e browser): chiude popup, pannello o strumento aperto invece di uscire (un passo nella cronologia rappresenta "qualcosa è aperto").
+- **AR:** iPhone/iPad → AR Quick Look (USDZ); Android → **WebXR** `immersive-ar` (Chrome + ARCore): mirino sul pavimento, tocco per appoggiare il pezzo in scala reale (`viewer.startWebXR`). Il pulsante compare solo se il dispositivo lo supporta. **L'AR Android non è provata su un telefono vero.**
+- **Condivisione:** Chrome su Android accetta in `navigator.share` solo alcuni tipi di file (immagini, PDF…): per STEP/STL ecc. l'app ripiega sul download (cartella Download).
+- Test: `npm run e2e` (iPhone) e `npm run e2e:android` (Pixel 7) passano entrambi.
 
 ## Funzioni
 - **Apertura:** pulsante Open (se ci sono file recenti apre la lista, altrimenti il selettore), drag & drop su desktop, "Apri con" per l'app installata da Chrome/Edge su desktop (`file_handlers` + `launchQueue`; **su iOS non esiste**). I `.prt` e gli altri formati CAD nativi danno un messaggio che chiede di esportare in STEP.

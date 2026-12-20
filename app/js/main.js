@@ -14,6 +14,24 @@ const nf = new Intl.NumberFormat('en-US');
 const viewer = new Viewer($('#viewport'));
 const state = { parts: [], file: null, format: '', info: null, pending: null, exportFmt: 'original', tool: null, pendingView: null };
 
+// Android back button (and browser back): closes what is open — dialog, panel, measure/section tool —
+// instead of leaving the app. One history entry stands for "something is open".
+let backEntry = false, skipPop = false;
+const anyOverlay = () => !$('#saveDialog').hidden || !$('#sheet').hidden || !!state.tool;
+function overlayOpened() {
+  if (!backEntry) { backEntry = true; history.pushState({ overlay: 1 }, ''); }
+}
+function overlayClosed() {
+  // deferred: closing one thing to open another (e.g. panel -> dialog) must not consume the entry
+  setTimeout(() => {
+    if (backEntry && !anyOverlay()) { backEntry = false; skipPop = true; history.back(); }
+  }, 0);
+}
+window.addEventListener('popstate', () => {
+  if (skipPop) { skipPop = false; return; }
+  if (backEntry) { backEntry = false; closeDialog(); closeSheet(); setTool(null); }
+});
+
 // ---------------------------------------------------------------- open
 
 const input = $('#fileInput');
@@ -160,12 +178,15 @@ function openSheet(panel) {
   setTool(null);
   sheet.dataset.panel = panel;
   sheet.hidden = false;
+  overlayOpened();
   $$('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === panel));
   if (panel === 'open') renderRecent();
 }
 function closeSheet() {
+  if (sheet.hidden) return;
   sheet.hidden = true;
   $$('[data-tab]').forEach((b) => b.classList.remove('on'));
+  overlayClosed();
 }
 // bottom bar tabs + the share button at the top right (data-tab="convert")
 $$('[data-tab]').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.tab)));
@@ -200,6 +221,7 @@ function setTool(tool) {
     viewer.setMeasureMode($('[data-measure].on').dataset.measure);
   }
   if (tool === 'section') applySection();
+  if (tool) overlayOpened(); else overlayClosed();
   updateInsets();
 }
 
@@ -417,11 +439,19 @@ $('#btnShot').addEventListener('click', async () => {
   offerSave(blob, baseName() + '.png', 'image/png', 0, 'png');
 });
 
-// ---------------------------------------------------------------- AR (iOS Quick Look)
+// ---------------------------------------------------------------- AR
+// iPhone / iPad: AR Quick Look with a USDZ built on the fly.
+// Android: WebXR 'immersive-ar' (Chrome + ARCore), rendered by viewer.startWebXR.
+// The button only appears when one of the two is available.
 
-const supportsAR = (() => { try { return document.createElement('a').relList.supports('ar'); } catch { return false; } })();
-$('#btnAR').hidden = !supportsAR;
+const quickLookAR = (() => { try { return document.createElement('a').relList.supports('ar'); } catch { return false; } })();
+let webXRAR = false;
+$('#btnAR').hidden = !quickLookAR;
+if (!quickLookAR && navigator.xr && navigator.xr.isSessionSupported) {
+  navigator.xr.isSessionSupported('immersive-ar').then((ok) => { webXRAR = ok; $('#btnAR').hidden = !ok; }).catch(() => {});
+}
 $('#btnAR').addEventListener('click', async () => {
+  if (webXRAR) { startAndroidAR(); return; }
   setBusy('Preparing AR model…');
   try {
     const blob = await viewer.exportUSDZ();
@@ -438,6 +468,21 @@ $('#btnAR').addEventListener('click', async () => {
     setBusy(null);
   }
 });
+
+let arSession = null;
+async function startAndroidAR() {
+  closeSheet(); closeDialog(); setTool(null);
+  const overlay = $('#arOverlay');
+  overlay.hidden = false;
+  try {
+    arSession = await viewer.startWebXR(overlay, () => { overlay.hidden = true; arSession = null; });
+  } catch (err) {
+    overlay.hidden = true;
+    console.error(err);
+    toast('AR could not start: ' + (err.message || err));
+  }
+}
+$('#btnARExit').addEventListener('click', () => { if (arSession) arSession.end(); });
 
 // ---------------------------------------------------------------- save / share / convert
 
@@ -466,8 +511,13 @@ function openDialog() {
   setTool(null);
   fillFormats();
   $('#saveDialog').hidden = false;
+  overlayOpened();
 }
-function closeDialog() { $('#saveDialog').hidden = true; }
+function closeDialog() {
+  if ($('#saveDialog').hidden) return;
+  $('#saveDialog').hidden = true;
+  overlayClosed();
+}
 $('#btnShare').addEventListener('click', openDialog);
 $('#saveClose').addEventListener('click', closeDialog);
 $('#saveDialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeDialog(); }); // tap outside
@@ -551,7 +601,7 @@ $('#btnExport').addEventListener('click', async () => {
     const est = estimateSTEPBytes(parts);
     if (est > STEP_WARN_BYTES && !confirm(
       `The STEP file will be about ${fmtBytes(est)} (${nf.format(countTriangles(parts))} triangles).\n` +
-      'An iPhone may run out of memory. Continue?')) return;
+      'A phone may run out of memory. Continue?')) return;
   }
   const f = exportChoices().find(([k]) => k === fmt)[1];
   hideSave();
@@ -671,7 +721,50 @@ async function handleViewLink() {
 
 // ---------------------------------------------------------------- start
 
+// ---------------------------------------------------------------- install
+
+// Android / desktop Chrome & Edge: the browser offers installation through this event -> our own button.
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('#btnInstall').hidden = false;
+});
+$('#btnInstall').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null;
+  $('#btnInstall').hidden = true;
+});
+window.addEventListener('appinstalled', () => { $('#btnInstall').hidden = true; });
+// iPhone / iPad in Safari: no install event, show how to do it (not inside the installed app)
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+$('#iosHint').hidden = !(isIOS && !standalone);
+
+// ---------------------------------------------------------------- files shared from other apps (Android)
+// The service worker parks the shared file in a cache and reopens the app with ?shared=1.
+
+async function openSharedFile() {
+  if (!new URLSearchParams(location.search).has('shared')) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  try {
+    const c = await caches.open('3dviewer-inbox');
+    const res = await c.match('inbox');
+    if (!res) return;
+    const name = decodeURIComponent(res.headers.get('X-File-Name') || 'shared-file');
+    const file = new File([await res.blob()], name);
+    await c.delete('inbox');
+    openFile(file);
+  } catch (err) {
+    console.error(err);
+    toast('Could not open the shared file');
+  }
+}
+
 renderRecent();
+openSharedFile();
 handleViewLink();
 window.addEventListener('hashchange', handleViewLink);
 

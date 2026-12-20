@@ -29,11 +29,31 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('3dviewer-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('3dviewer-') && k !== CACHE && k !== INBOX).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()));
 });
 
+// Android share sheet ("Share" a file to 3D Viewer): the file arrives as a POST to ./share-target.
+// It is parked in a small cache and the app opens it from there (?shared=1).
+const INBOX = '3dviewer-inbox';
 self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) {
+    e.respondWith((async () => {
+      try {
+        const form = await e.request.formData();
+        const file = form.get('file');
+        if (file && typeof file !== 'string') {
+          const c = await caches.open(INBOX);
+          await c.put('inbox', new Response(file, { headers: { 'X-File-Name': encodeURIComponent(file.name || 'shared-file') } }));
+        }
+      } catch (err) {
+        console.warn('share target failed', err);
+      }
+      return Response.redirect('./?shared=1', 303);
+    })());
+    return;
+  }
   if (e.request.method !== 'GET') return;
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));

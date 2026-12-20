@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './serve.mjs';
+import { DEVICE, DEVICE_NAME } from './devices.mjs';
 import { makeBox, makeGridSurface, makeTessellatedStep } from './fixtures.mjs';
 import { writeSTLBinary, writeOBJ, writePLY, writeSTEP } from '../app/js/writers.js';
 
@@ -50,7 +51,8 @@ function makeFiles() {
   });
 }
 
-const files = process.argv.length > 2 ? process.argv.slice(2).map((f) => resolve(f)) : makeFiles();
+const args = process.argv.slice(2).filter((a) => !a.startsWith('--')); // --android = device option
+const files = args.length ? args.map((f) => resolve(f)) : makeFiles();
 const port = 8199;
 const server = await startServer(port, { quiet: true });
 const browser = await puppeteer.launch({
@@ -61,10 +63,8 @@ const browser = await puppeteer.launch({
 let failed = 0;
 try {
   const page = await browser.newPage();
-  await page.emulate({
-    viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
-  });
+  await page.emulate(DEVICE);
+  console.log('dispositivo: ' + DEVICE_NAME);
   // "Save / Share" falls back to a download on desktop: never write into the user's Downloads folder
   const cdp = await page.createCDPSession();
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' });

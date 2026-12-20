@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './serve.mjs';
+import { DEVICE, DEVICE_NAME } from './devices.mjs';
 import { makeBox, makeTube, makeTessellatedStep } from './fixtures.mjs';
 import { writeSTLBinary } from '../app/js/writers.js';
 
@@ -40,7 +41,8 @@ const server = await startServer(port, { quiet: true });
 const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 try {
   const page = await browser.newPage();
-  await page.emulate({ viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
+  await page.emulate(DEVICE);
+  console.log('dispositivo: ' + DEVICE_NAME);
   await (await page.createCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'deny' });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -247,12 +249,42 @@ try {
     }
   }
 
+  // ------------------------------------------------------------------ back button (Android) + install hint
+  console.log('Tasto Indietro e installazione');
+  r = await open(F.cube);
+  const back = async () => { await page.evaluate(() => history.back()); await sleep(300); };
+  const st = () => page.evaluate(() => ({
+    dialog: !document.getElementById('saveDialog').hidden, sheet: !document.getElementById('sheet').hidden,
+    tool: window.__app.state.tool, loaded: document.body.dataset.state === 'loaded', overlayEntry: !!(history.state && history.state.overlay),
+  }));
+  await page.click('#btnShare'); await sleep(300);
+  await back();
+  let s = await st();
+  check(!s.dialog && s.loaded, 'Indietro chiude il popup e resta nell\'app');
+  await page.click('[data-tab="display"]'); await sleep(300);
+  await page.click('#btnShare'); await sleep(300); // panel -> dialog: still one entry
+  await back();
+  s = await st();
+  check(!s.dialog && !s.sheet && s.loaded, 'Indietro dopo pannello → popup chiude tutto');
+  await page.click('[data-tool="measure"]'); await sleep(200);
+  await back();
+  s = await st();
+  check(s.tool === null && s.loaded, 'Indietro chiude lo strumento Measure');
+  await page.click('#btnShare'); await sleep(300);
+  await page.click('#saveClose'); await sleep(300);
+  s = await st();
+  check(!s.overlayEntry, 'chiudendo con × non restano passi in più nella cronologia');
+  const hint = await page.evaluate(() => ({ ios: !document.getElementById('iosHint').hidden, install: !document.getElementById('btnInstall').hidden }));
+  // the install button appears only if the browser fires beforeinstallprompt (Chrome does, Safari never)
+  check(hint.ios === (DEVICE_NAME === 'iphone'),
+    `installazione: suggerimento iPhone ${hint.ios ? 'visibile' : 'nascosto'}, pulsante "Install the app" ${hint.install ? 'offerto da Chrome' : 'non offerto'}`);
+
   // ------------------------------------------------------------------ recent files + view link
   console.log('File recenti e link alla vista');
   await page.reload({ waitUntil: 'load' });
   await sleep(500);
   const recent = await page.$$eval('#emptyRecent .rn', (x) => x.map((e) => e.textContent));
-  check(await visible('#emptyRecent') && recent[0] === 'f-assy.stp' && recent.includes('f-cube.stl') && recent.includes('test.glb'),
+  check(await visible('#emptyRecent') && recent[0] === 'f-cube.stl' && recent.includes('f-assy.stp') && recent.includes('test.glb'),
     'recenti dopo il ricaricamento: ' + recent.join(', '));
   await page.screenshot({ path: join(out, 'f-08-recent.png') });
   const items = await page.$$('#emptyRecent .open-recent');

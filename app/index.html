@@ -97,12 +97,23 @@
       <p>Preview, measure and convert 3D files, right on your phone.</p>
       <button id="btnOpenBig" class="primary">Open a file</button>
       <p class="formats">STEP · IGES · BREP · STL · OBJ · PLY · glTF · 3MF</p>
+      <button id="btnInstall" class="install" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+        Install the app
+      </button>
+      <p id="iosHint" class="install-hint" hidden>To install it: tap <b>Share</b> <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg> then <b>Add to Home Screen</b>.</p>
       <div id="emptyRecent" class="recent-box" hidden>
         <h3>Recent</h3>
         <ul class="recent-list"></ul>
       </div>
     </div>
   </section>
+
+  <!-- shown over the camera during AR on Android (WebXR dom-overlay) -->
+  <div id="arOverlay" class="ar-overlay" hidden>
+    <div class="ar-hint">Point the phone at the floor or a table, then tap to place the part</div>
+    <button id="btnARExit" class="primary">Exit AR</button>
+  </div>
 
   <div id="busy" class="busy" hidden>
     <div class="spinner"></div>

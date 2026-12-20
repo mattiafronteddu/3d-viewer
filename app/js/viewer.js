@@ -106,6 +106,7 @@ export class Viewer {
     this.resize();
     const loop = () => {
       requestAnimationFrame(loop);
+      if (this.inXR) return; // the AR session renders on its own loop
       const moved = this.controls.update();
       if (moved || this.dirty) {
         this.dirty = false;
@@ -920,6 +921,80 @@ export class Viewer {
   screenshot() {
     this.renderer.render(this.scene, this.camera);
     return new Promise((res) => this.renderer.domElement.toBlob(res, 'image/png'));
+  }
+
+  // AR on Android (Chrome + ARCore, WebXR 'immersive-ar'): a ring follows the detected floor/table,
+  // a tap places the model there at real size. `overlay` is a DOM element shown over the camera
+  // (dom-overlay); `onEnd` is called when the session finishes.
+  async startWebXR(overlay, onEnd) {
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: overlay },
+    });
+    const r = this.renderer;
+    // the model at real size (metres), standing on its lowest point, centred on the placement point
+    const model = new THREE.Group();
+    model.rotation.x = this.root.rotation.x;
+    model.scale.setScalar(0.001);
+    for (const m of this.meshes) {
+      if (!m.visible) continue;
+      const c = new THREE.Mesh(m.geometry, m.material);
+      c.position.copy(m.position);
+      model.add(c);
+    }
+    model.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(model), c = b.getCenter(new THREE.Vector3());
+    model.position.set(-c.x, -b.min.y, -c.z);
+    const holder = new THREE.Group();
+    holder.add(model);
+    holder.visible = false;
+    const reticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.06, 0.08, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+    reticle.matrixAutoUpdate = false;
+    reticle.visible = false;
+    const arScene = new THREE.Scene();
+    arScene.environment = this.scene.environment;
+    arScene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.0));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+    sun.position.set(0.5, 1, 0.4);
+    arScene.add(sun, holder, reticle);
+    const arCamera = new THREE.PerspectiveCamera();
+
+    this.inXR = true;
+    const clearAlpha = r.getClearAlpha();
+    r.setClearAlpha(0); // the camera image shows through
+    r.xr.enabled = true;
+    r.xr.setReferenceSpaceType('local');
+    await r.xr.setSession(session);
+    const viewerSpace = await session.requestReferenceSpace('viewer');
+    const hitSource = await session.requestHitTestSource({ space: viewerSpace });
+    session.addEventListener('select', () => {
+      if (!reticle.visible) return;
+      holder.position.setFromMatrixPosition(reticle.matrix);
+      holder.visible = true;
+    });
+    r.setAnimationLoop((time, frame) => {
+      if (frame) {
+        const hits = frame.getHitTestResults(hitSource);
+        const pose = hits.length ? hits[0].getPose(r.xr.getReferenceSpace()) : null;
+        reticle.visible = !!pose;
+        if (pose) reticle.matrix.fromArray(pose.transform.matrix);
+      }
+      r.render(arScene, arCamera);
+    });
+    session.addEventListener('end', () => {
+      if (hitSource.cancel) hitSource.cancel();
+      r.setAnimationLoop(null);
+      r.xr.enabled = false;
+      r.setClearAlpha(clearAlpha);
+      reticle.geometry.dispose();
+      reticle.material.dispose();
+      this.inXR = false;
+      this.resize();
+      this.dirty = true;
+      if (onEnd) onEnd();
+    });
+    return session;
   }
 
   // USDZ for AR Quick Look: metres, Y up, standing on the floor, centred. Visible parts, current explode.

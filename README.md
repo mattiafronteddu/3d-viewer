@@ -1,7 +1,8 @@
 # 3D Viewer
 
-Web app (PWA) per iPhone che apre file 3D in anteprima, li misura e li converte tra formati.
-Gira tutta nel browser del telefono, senza server: si installa da Safari con "Aggiungi a Home".
+Web app (PWA) per iPhone e Android che apre file 3D in anteprima, li misura e li converte tra formati.
+Gira tutta nel browser del telefono, senza server: si installa da Safari con "Aggiungi a Home" (iPhone)
+o con il pulsante "Install the app" (Android, Chrome).
 
 **App:** https://mattiafronteddu.github.io/3d-viewer/
 
@@ -17,6 +18,7 @@ npm run build      # copia three.js e OpenCascade in app/vendor, genera le icone
 npm test           # test dei writer e del lettore STEP tessellato
 npm start          # http://localhost:8080 (+ indirizzo per l'iPhone sulla stessa Wi-Fi)
 npm run e2e        # test in Chrome/Edge headless con viewport iPhone, screenshot in test-out/
+npm run e2e:android  # gli stessi test come Pixel 7 (Android)
 ```
 
 ## Pubblicazione
