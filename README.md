@@ -9,6 +9,7 @@ or with the "Install the app" button (Android, Chrome).
 - **Opens:** STEP (B-rep and AP242 tessellated), IGES, BREP, STL, OBJ, PLY, glTF/GLB, 3MF
 - **Exports:** STEP AP214 (from meshes, with colours), binary/ASCII STL, OBJ, PLY, GLB, 3MF, USDZ, with an adjustable mesh quality (linear and angular deviation) for exact-geometry files
 - **Tools:** assembly tree, selection and isolation, exploded view, section plane (X / Y / Z or aligned with a hole axis), measurements (distance, angle, hole diameter and axis, distance between axes), notes pinned to the model, screenshots with the labels, AR (iPhone and Android), recent files, links to a view
+- **Split view:** two files side by side, each with its own tools (button at the top right, or pick / drop two files together; windows at least 700 px wide)
 - **Analysis:** mass properties with a choice of material (mass, volume, surface, centre of mass), mesh check and repair (holes, flipped or duplicate triangles, inside-out parts)
 - **Display:** perspective or orthographic camera, X-ray, one colour per part, fast picking on big models (BVH)
 

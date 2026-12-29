@@ -15,22 +15,36 @@ const nf = new Intl.NumberFormat('en-US');
 const viewer = new Viewer($('#viewport'));
 const state = { parts: [], file: null, format: '', info: null, pending: null, exportFmt: 'original', tool: null, pendingView: null };
 
+// Split view: the second file lives in an iframe with this same page (?pane=2), so each side has its own
+// model, tools and panels. HOST = the main page's hooks when this page is the second pane, otherwise null.
+const HOST = (() => {
+  try { return window.parent !== window && new URLSearchParams(location.search).has('pane') ? window.parent.__split : null; } catch { return null; }
+})();
+let pane = null; // the iframe of the second pane (main page only)
+const paneApp = () => (pane && pane.contentWindow && pane.contentWindow.__app) || null;
+
 // Android back button (and browser back): closes what is open — dialog, panel, measure/section tool —
 // instead of leaving the app. One history entry stands for "something is open".
 let backEntry = false, skipPop = false;
-const anyOverlay = () => !$('#saveDialog').hidden || !$('#sheet').hidden || !!state.tool;
+const ownOverlay = () => !$('#saveDialog').hidden || !$('#sheet').hidden || !!state.tool;
+const anyOverlay = () => ownOverlay() || !!(paneApp() && paneApp().ownOverlay());
+const closeOverlays = () => { closeDialog(); closeSheet(); setTool(null); };
+// the two panes share one browser history: only the main page keeps the entry
 function overlayOpened() {
+  if (HOST) { HOST.overlayOpened(); return; }
   if (!backEntry) { backEntry = true; history.pushState({ overlay: 1 }, ''); }
 }
 function overlayClosed() {
+  if (HOST) { HOST.overlayClosed(); return; }
   // deferred: closing one thing to open another (e.g. panel -> dialog) must not consume the entry
   setTimeout(() => {
     if (backEntry && !anyOverlay()) { backEntry = false; skipPop = true; history.back(); }
   }, 0);
 }
 window.addEventListener('popstate', () => {
+  if (HOST) return;
   if (skipPop) { skipPop = false; return; }
-  if (backEntry) { backEntry = false; closeDialog(); closeSheet(); setTool(null); }
+  if (backEntry) { backEntry = false; closeOverlays(); if (paneApp()) paneApp().closeOverlays(); }
 });
 
 // ---------------------------------------------------------------- open
@@ -43,24 +57,40 @@ $('#btnOpen').addEventListener('click', async () => {
 $('#btnOpenBig').addEventListener('click', () => input.click());
 $('#btnBrowse').addEventListener('click', () => input.click());
 input.addEventListener('change', () => {
-  const f = input.files && input.files[0];
+  const files = [...(input.files || [])];
   input.value = '';
-  if (f) openFile(f);
+  openFiles(files);
 });
 
 // drag & drop (desktop)
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
   e.preventDefault();
-  const f = e.dataTransfer && e.dataTransfer.files[0];
-  if (f) openFile(f);
+  openFiles([...((e.dataTransfer && e.dataTransfer.files) || [])]);
 });
 
 // "Open with" from the operating system (installed app on desktop Chrome/Edge; not available on iOS)
-if ('launchQueue' in window) {
+if ('launchQueue' in window && !HOST) {
   window.launchQueue.setConsumer(async (params) => {
-    if (params.files && params.files.length) openFile(await params.files[0].getFile());
+    if (params.files && params.files.length) openFiles(await Promise.all(params.files.slice(0, 2).map((h) => h.getFile())));
   });
+}
+
+// Two files chosen (or dropped) together open side by side; from the second pane only one can be opened.
+const wideEnough = window.matchMedia('(min-width: 700px)'); // same limit as #btnSplit in style.css
+const syncMultiple = () => { input.multiple = !HOST && wideEnough.matches; };
+syncMultiple();
+wideEnough.addEventListener('change', syncMultiple);
+async function openFiles(files) {
+  if (!files.length) return;
+  const two = files.length > 1 && !HOST && (pane || wideEnough.matches);
+  const first = openFile(files[0]);
+  if (two) {
+    const app = await openSplit();
+    if (app) app.openFile(files[1]);
+  }
+  await first;
+  if (files.length > (two ? 2 : 1)) toast(two ? 'Only the first two files were opened' : 'Only the first file was opened', 'info');
 }
 
 async function openFile(file) {
@@ -111,7 +141,10 @@ async function openFile(file) {
       state.pendingView = null;
       history.replaceState(null, '', location.pathname + location.search);
     }
-    addRecent(file).then(renderRecent);
+    addRecent(file).then(() => {
+      renderRecent();
+      if (HOST) HOST.renderRecent(); else if (paneApp()) paneApp().renderRecent();
+    });
   } catch (err) {
     console.error(err);
     document.body.dataset.state = state.parts.length ? 'loaded' : 'empty';
@@ -120,6 +153,49 @@ async function openFile(file) {
   } finally {
     setBusy(null);
   }
+}
+
+// ---------------------------------------------------------------- split view
+
+let paneReady = null; // promise of the second pane's __app (null if it was closed while loading)
+function openSplit() {
+  if (paneReady) return paneReady;
+  pane = document.createElement('iframe');
+  pane.id = 'pane2';
+  pane.title = 'Second file';
+  const frame = pane;
+  paneReady = new Promise((resolve) => {
+    frame.addEventListener('load', () => resolve(pane === frame ? paneApp() : null), { once: true });
+  });
+  pane.src = location.pathname + '?pane=2';
+  document.body.appendChild(pane);
+  splitChanged();
+  return paneReady;
+}
+function closeSplit() {
+  if (!pane) return;
+  pane.remove(); // the browser frees its model and WebGL context
+  pane = null;
+  paneReady = null;
+  splitChanged();
+  overlayClosed(); // a panel may have been open in there
+}
+function splitChanged() {
+  document.documentElement.classList.toggle('split', !!pane);
+  $('#btnSplit').classList.toggle('on', !!pane);
+  $('#btnSplit').setAttribute('aria-pressed', String(!!pane));
+  // the viewport changed shape: frame the model again
+  viewer.resize();
+  updateInsets();
+  viewer.fit();
+}
+if (HOST) {
+  document.documentElement.classList.add('pane');
+  $('#btnPaneClose').hidden = false;
+  $('#btnPaneClose').addEventListener('click', () => HOST.closeSplit());
+} else {
+  $('#btnSplit').addEventListener('click', () => { if (pane) closeSplit(); else openSplit(); });
+  window.__split = { overlayOpened, overlayClosed, closeSplit, renderRecent };
 }
 
 // ---------------------------------------------------------------- recent files
@@ -1233,7 +1309,7 @@ let installPrompt = null;
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   installPrompt = e;
-  $('#btnInstall').hidden = false;
+  $('#btnInstall').hidden = !!HOST;
 });
 $('#btnInstall').addEventListener('click', async () => {
   if (!installPrompt) return;
@@ -1246,7 +1322,7 @@ window.addEventListener('appinstalled', () => { $('#btnInstall').hidden = true; 
 // iPhone / iPad in Safari: no install event, show how to do it (not inside the installed app)
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-$('#iosHint').hidden = !(isIOS && !standalone);
+$('#iosHint').hidden = !(isIOS && !standalone) || !!HOST;
 
 // iPhone installed app with a translucent status bar: some iOS versions give the page a height without the
 // status bar (innerHeight = screen − status bar) but draw it from the very top of the screen, so everything
@@ -1301,7 +1377,8 @@ window.addEventListener('hashchange', handleViewLink);
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 // Updates are automatic: every deploy changes sw.js (version = commit id); the browser notices it when the
 // app is opened or comes back to the foreground, installs the new files and the page switches over.
-if ('serviceWorker' in navigator && window.isSecureContext && !local) {
+// The second pane leaves this to the main page.
+if ('serviceWorker' in navigator && window.isSecureContext && !local && !HOST) {
   const hadController = !!navigator.serviceWorker.controller;
   const reg = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
   reg.catch((e) => console.warn('Service worker not registered', e));
@@ -1312,7 +1389,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && !local) {
   // A new version took over: reload right away if nothing is open, otherwise offer it (one tap).
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return; // first install: this page is already the current version
-    if (document.body.dataset.state !== 'loaded') { location.reload(); return; }
+    if (document.body.dataset.state !== 'loaded' && !(paneApp() && paneApp().state.file)) { location.reload(); return; }
     toast('A new version of 3D Viewer is ready. Tap here to update.', 'info');
     $('.toast').onclick = () => location.reload();
     clearTimeout(toastTimer); // keep it until tapped
@@ -1321,4 +1398,4 @@ if ('serviceWorker' in navigator && window.isSecureContext && !local) {
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || 'dev';
 $('#appVer').textContent = 'Version ' + APP_VERSION;
 
-window.__app = { state, viewer, openFile, openRecent, renderRecent }; // for tools/e2e.mjs
+window.__app = { state, viewer, openFile, openRecent, renderRecent, ownOverlay, closeOverlays }; // for the split view and tools/e2e*.mjs

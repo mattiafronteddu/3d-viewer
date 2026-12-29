@@ -399,7 +399,7 @@ try {
   // ------------------------------------------------------------------ recent files + view link
   console.log('File recenti e link alla vista');
   await page.reload({ waitUntil: 'load' });
-  await sleep(500);
+  await page.waitForSelector('#emptyRecent .rn', { visible: true, timeout: 10000 }).catch(() => {}); // can take over 500 ms
   const recent = await page.$$eval('#emptyRecent .rn', (x) => x.map((e) => e.textContent));
   check(await visible('#emptyRecent') && recent[0] === 'f-cube.stl' && recent.includes('f-assy.stp') && recent.includes('test.glb'),
     'recenti dopo il ricaricamento: ' + recent.join(', '));

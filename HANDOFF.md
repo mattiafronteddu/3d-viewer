@@ -42,6 +42,7 @@ L'app è web, quindi gira su entrambi (Safari su iOS, Chrome su Android). Differ
 
 ## Funzioni
 - **Apertura:** pulsante Open (se ci sono file recenti apre la lista, altrimenti il selettore), drag & drop su desktop, "Apri con" per l'app installata da Chrome/Edge su desktop (`file_handlers` + `launchQueue`; **su iOS non esiste**). I `.prt` e gli altri formati CAD nativi danno un messaggio che chiede di esportare in STEP.
+- **Due file affiancati** (richiesta dell'utente del 30/12): pulsante in alto a destra, oppure due file scelti o trascinati insieme. Il secondo riquadro è un **iframe della stessa app** (`?pane=2`), quindi ha modello, strumenti e pannelli propri; la pagina principale si restringe a metà (`html.split body`, con `transform` che confina gli elementi `position: fixed`). La cronologia del tasto Indietro è gestita solo dalla pagina principale (`window.__split`, `HOST` in `main.js`). Il pulsante compare da 700 px di larghezza; se la finestra diventa più stretta i riquadri si mettono uno sopra l'altro. Le viste non sono sincronizzate. Test: `tools/e2e-split.mjs`.
 - **File recenti** (`recent.js`): IndexedDB, max 10 file / 300 MB, solo file ≤ 150 MB; restano sul dispositivo.
 - **Barra delle viste** sempre visibile (Iso / Front / Back / Left / Right / Top / Bottom). Le viste standard inquadrano il modello nello spazio libero tra le schede in alto e la barra in basso (`viewer.setInsets`).
 - **Parts:** albero dell'assieme dai percorsi delle parti (occhio = mostra/nascondi il ramo, tocco sul nome = seleziona), cursore **Explode**, dettagli del file.
